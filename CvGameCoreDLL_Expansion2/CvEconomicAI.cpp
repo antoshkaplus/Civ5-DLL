@@ -839,7 +839,9 @@ CvCity* CvEconomicAI::GetBestGreatWorkCity(CvPlot *pStartPlot, GreatWorkType eGr
 	{
 		for(pLoopCity = m_pPlayer->firstCity(&iLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iLoop))
 		{
+#ifndef AUI_ECONOMIC_FIX_GET_BEST_GREAT_WORK_CITY_NO_DAMAGE_FILTER
 			if (pLoopCity->getDamage() == 0)
+#endif // AUI_ECONOMIC_FIX_GET_BEST_GREAT_WORK_CITY_NO_DAMAGE_FILTER
 			{
 				int iDistance = plotDistance(pStartPlot->getX(), pStartPlot->getY(), pLoopCity->getX(), pLoopCity->getY());
 				if(iDistance < iBestDistance)
@@ -965,11 +967,27 @@ int CvEconomicAI::ScoreExplorePlot(CvPlot* pPlot, TeamTypes eTeam, int iRange, D
 
 	FAssertMsg(pPlot->isRevealed(eTeam), "Plot isn't revealed. This isn't good.");
 	CvPlot* pEvalPlot = NULL;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iX;
+	for (int iY = -iRange; iY <= iRange; iY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iY);
+		for (iX = -iRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iY);
+		for (iX = -iRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pEvalPlot = plotXY(iPlotX, iPlotY, iX, iY);
+#else
 	for(int iX = -iRange; iX <= iRange; iX++)
 	{
 		for(int iY = -iRange; iY <= iRange; iY++)
 		{
 			pEvalPlot = plotXYWithRangeCheck(iPlotX, iPlotY, iX, iY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(!pEvalPlot)
 			{
 				continue;
@@ -985,9 +1003,16 @@ int CvEconomicAI::ScoreExplorePlot(CvPlot* pPlot, TeamTypes eTeam, int iRange, D
 				continue;
 			}
 
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+			int iMainDistance = hexDistance(iX, iY);
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 			if(pEvalPlot->isAdjacentRevealed(eTeam))
 			{
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+				if (iMainDistance > 1)
+#else
 				if(plotDistance(iPlotX, iPlotY, pEvalPlot->getX(), pEvalPlot->getY()) > 1)
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 				{
 					CvPlot* pAdjacentPlot;
 					bool bViewBlocked = true;
@@ -1066,8 +1091,12 @@ int CvEconomicAI::ScoreExplorePlot(CvPlot* pPlot, TeamTypes eTeam, int iRange, D
 				iResultValue += iGoodScore;
 			}
 
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+			iResultValue += (iRange - iMainDistance) * iAdjacencyBonus;
+#else
 			int iDistance = plotDistance(iPlotX, iPlotY, pEvalPlot->getX(), pEvalPlot->getY());
 			iResultValue += (iRange - iDistance) * iAdjacencyBonus;
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 		}
 	}
 
@@ -1715,19 +1744,91 @@ void CvEconomicAI::DoHurry()
 
 	CvCity* pLoopCity = 0;
 	int iTurnsSaved = 0;
+#ifndef AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
 	int iHurryAmount = 0;
 	int iHurryAmountAvailable = 0;
 	int iI = 0;
+#endif // AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
 
 	CvCity* pBestHurryCity = NULL;
 	int iBestHurryTurnsSaved = 0;
+#ifdef AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
+	int iBestHurryIndex = 0;
+
+	// Exit if we don't have a set amount of gold, to avoid purchase overuse.
+	int comfortableGoldToHurry = GC.getAI_GOLD_PRIORITY_MINIMUM_PLOT_BUY_VALUE() / 2 + GC.getAI_GOLD_BALANCE_TO_HALVE_PLOT_BUY_MINIMUM() * (int)m_pPlayer->GetCurrentEra() / 7;
+	int playerGold = m_pPlayer->GetTreasury()->GetGold();
+
+	if (playerGold < comfortableGoldToHurry)
+	{
+		return;
+	}
+#else
 	int iBestHurryAmount = 0;
 	int iBestHurryAmountAvailable = 0;
 	HurryTypes eBestHurryType = NO_HURRY;
+#endif // AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
 
 	// Look at each of our cities
 	for(pLoopCity = m_pPlayer->firstCity(&iLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iLoop))
 	{
+#ifdef AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
+		int iProdPercentRemaining = ((pLoopCity->getProductionNeeded() - pLoopCity->getProduction()) * 100) / pLoopCity->getProductionNeeded();
+
+		// Loop through all orders in the city
+		for (int iIndex = 0; iIndex < pLoopCity->getOrderQueueLength(); iIndex++)
+		{
+			// What are we currently looking at?
+			pOrder = pLoopCity->getOrderFromQueue(iIndex);
+
+			// Can we rush it?
+			if (pOrder && pLoopCity->IsCanPurchase(pOrder))
+			{
+				if (iIndex == 0)
+				{
+					// We skip if the build order is more than 2/3 done.
+					if (iProdPercentRemaining < 33)
+						continue;
+					iTurnsSaved = pLoopCity->getProductionTurnsLeft();
+				}
+				else
+				{
+					int iProductionNeeded = MAX_INT;
+					switch (pOrder->eOrderType)
+					{
+					case ORDER_TRAIN:
+						iProductionNeeded = m_pPlayer->getProductionNeeded((UnitTypes)pOrder->iData1) * 100 - pLoopCity->getUnitProductionTimes100((UnitTypes)pOrder->iData1);
+						break;
+					case ORDER_CONSTRUCT:
+						iProductionNeeded = m_pPlayer->getProductionNeeded((BuildingTypes)pOrder->iData1) * 100 - pLoopCity->GetCityBuildings()->GetBuildingProductionTimes100((BuildingTypes)pOrder->iData1);
+						break;
+					case ORDER_CREATE:
+						iProductionNeeded = m_pPlayer->getProductionNeeded((ProjectTypes)pOrder->iData1) * 100 - pLoopCity->getProjectProductionTimes100((ProjectTypes)pOrder->iData1);
+						break;
+					case ORDER_PREPARE:
+						iProductionNeeded = m_pPlayer->getProductionNeeded((SpecialistTypes)pOrder->iData1) * 100 - pLoopCity->getSpecialistProductionTimes100((SpecialistTypes)pOrder->iData1);
+						break;
+					}
+					iTurnsSaved = iProductionNeeded / pLoopCity->getRawProductionDifferenceTimes100(true, false);
+				}
+				// Also skip if we don't save any turns
+				if (iIndex == 0 && iTurnsSaved < 2)
+				{
+					continue;
+				}
+				if (iBestHurryTurnsSaved * MAX(1, iIndex) < iTurnsSaved)
+				{
+					iBestHurryTurnsSaved = iTurnsSaved;
+					pBestHurryCity = pLoopCity;
+					iBestHurryIndex = iIndex;
+					if (GC.getLogging() && GC.getAILogging())
+					{
+						static const char* orderTypeStrings[] = { "ORDER_TRAIN", "ORDER_CONSTRUCT", "ORDER_CREATE", "ORDER_PREPARE", "ORDER_MAINTAIN", "NO_ORDER" };
+						int orderIndex = ((pOrder->eOrderType < 0) || (pOrder->eOrderType > 4)) ? 5 : pOrder->eOrderType;
+						CvString strLogString;
+						strLogString.Format("DoHurry Option: order type %s, Index %d, Turns Saved: %d,remaining percent = %d", orderTypeStrings[orderIndex], iIndex, iTurnsSaved, (iIndex == 0 ? iProdPercentRemaining : 0));
+						m_pPlayer->GetHomelandAI()->LogHomelandMessage(strLogString);
+#else
 		// What are we currently working on?
 		pOrder = pLoopCity->getOrderFromQueue(0);
 
@@ -1739,7 +1840,7 @@ void CvEconomicAI::DoHurry()
 				iHurryAmount = 0;
 
 				if(pLoopCity->canHurry((HurryTypes)iI) &&
-				        pLoopCity->hurryProduction((HurryTypes)iI) > 0)
+					pLoopCity->hurryProduction((HurryTypes)iI) > 0)
 				{
 					iTurnsSaved = pLoopCity->getProductionTurnsLeft() - 1;
 					if(iTurnsSaved > 0)
@@ -1770,6 +1871,7 @@ void CvEconomicAI::DoHurry()
 							pBestHurryCity = pLoopCity;
 							eBestHurryType = (HurryTypes)iI;
 						}
+#endif // AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
 					}
 				}
 			}
@@ -1779,8 +1881,16 @@ void CvEconomicAI::DoHurry()
 	// Now enact the best hurry we've found (only hurry one item per turn for now)
 	if(pBestHurryCity != NULL)
 	{
+#ifdef AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
+		pBestHurryCity->PurchaseOrder(iBestHurryIndex);
+		if (iBestHurryIndex == 0)
+		{
+			pBestHurryCity->AI_chooseProduction(false);
+		}
+#else
 		pBestHurryCity->hurry(eBestHurryType);
 		pBestHurryCity->GetCityStrategyAI()->LogHurry(eBestHurryType, iBestHurryAmount, iBestHurryAmountAvailable, iBestHurryTurnsSaved);
+#endif // AUI_ECONOMIC_FIX_DO_HURRY_REENABLED_AND_REWORKED
 	}
 }
 
@@ -1894,6 +2004,49 @@ void CvEconomicAI::DoReconState()
 
 	bool bNeedToLookAtDeepWaterAlso = GET_TEAM(m_pPlayer->getTeam()).canEmbarkAllWaterPassage();
 
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+	FFastVector<int, true, 8> viAreasToCheck;
+	FFastVector<int, true, 8>::iterator it;
+	bool bAddThisArea;
+	int iCurrentArea;
+	CvCity* pLoopCity;
+	int iCityLoop = 0;
+	for (pLoopCity = m_pPlayer->firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iCityLoop))
+	{
+		bAddThisArea = true;
+		iCurrentArea = pLoopCity->getArea();
+		for (it = viAreasToCheck.begin(); it != viAreasToCheck.end(); ++it)
+		{
+			if (iCurrentArea == *it)
+			{
+				bAddThisArea = false;
+				break;
+			}
+		}
+		if (bAddThisArea)
+		{
+			viAreasToCheck.push_back(iCurrentArea);
+		}
+		if (pLoopCity->waterArea())
+		{
+			bAddThisArea = true;
+			iCurrentArea = pLoopCity->waterArea()->GetID();
+			for (it = viAreasToCheck.begin(); it != viAreasToCheck.end(); ++it)
+			{
+				if (iCurrentArea == *it)
+				{
+					bAddThisArea = false;
+					break;
+				}
+			}
+			if (bAddThisArea)
+			{
+				viAreasToCheck.push_back(iCurrentArea);
+			}
+		}
+	}
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+
 	// Look at map size and gauge how much of it we know about
 	for(iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
 	{
@@ -1901,6 +2054,13 @@ void CvEconomicAI::DoReconState()
 
 		if(pPlot->isRevealed(m_pPlayer->getTeam()))
 		{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+			iCurrentArea = pPlot->getArea();
+			for (it = viAreasToCheck.begin(); it != viAreasToCheck.end(); ++it)
+			{
+				if (iCurrentArea == *it)
+				{
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
 			bIsLand = false;
 			bIsCoastalWater = false;
 
@@ -1944,6 +2104,11 @@ void CvEconomicAI::DoReconState()
 					}
 				}
 			}
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+				}
+				break;
+			}
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
 		}
 	}
 
@@ -1969,7 +2134,51 @@ void CvEconomicAI::DoReconState()
 
 	if(iStrategyWeight > iWeightThreshold)
 	{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_EXPLORE_ASSIGNMENT_FROM_CITY
+#ifdef AUI_MILITARY_AITYPE_FLIP
+		int iExplorersNeeded = int(iNumExplorerDivisor * (sqrt((double)iStrategyWeight / (double)iWeightThreshold) - 1) + 0.5);
+		int iUnitsConverted = m_pPlayer->GetMilitaryAI()->DoUnitAITypeFlip(UNITAI_EXPLORE, false /*bRevert*/, iExplorersNeeded /*iMaxCount*/,
+			DEFENSE_STATE_CRITICAL /*eThresholdLandDefenseState*/, NO_DEFENSE_STATE /*eThresholdNavalDefenseState*/, THREAT_CRITICAL /*eThresholdThreatState*/);
+		if (iExplorersNeeded > iUnitsConverted)
+		{
+			m_eReconState = RECON_STATE_NEEDED;
+		}
+#else
+		if (m_pPlayer->GetMilitaryAI()->GetLandDefenseState() < DEFENSE_STATE_CRITICAL && 
+			m_pPlayer->GetMilitaryAI()->GetThreatTotal() < m_pPlayer->GetMilitaryAI()->GetThreatWeight(THREAT_CRITICAL))
+		{
+			iUnitLoop = 0;
+			for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+			{
+				if (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX && pLoopUnit->AI_getUnitAIType() != UNITAI_EXPLORE && pLoopUnit->getUnitInfo().GetUnitAIType(UNITAI_EXPLORE))
+				{
+					pLoopUnit->AI_setUnitAIType(UNITAI_EXPLORE);
+					if (GC.getLogging() && GC.getAILogging())
+					{
+						CvString strLogString;
+						strLogString.Format("Assigning explore unit AI to %s, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+						m_pPlayer->GetHomelandAI()->LogHomelandMessage(strLogString);
+					}
+					// Calculate the new amount of explorers we have
+					iStrategyWeight *= (iNumExplorerDivisor * iNumExplorerDivisor);
+					iNumExplorerDivisor++;
+					iStrategyWeight /= (iNumExplorerDivisor * iNumExplorerDivisor);
+					// If the new number is now enough, exit loop
+					if (iStrategyWeight <= iWeightThreshold)
+					{
+						break;
+					}
+				}
+			}
+		}
+		if (iStrategyWeight > iWeightThreshold)
+		{
+			m_eReconState = RECON_STATE_NEEDED;
+		}
+#endif // AUI_MILITARY_AITYPE_FLIP
+#else
 		m_eReconState = RECON_STATE_NEEDED;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_EXPLORE_ASSIGNMENT_FROM_CITY
 	}
 	else
 	{
@@ -1982,10 +2191,34 @@ void CvEconomicAI::DoReconState()
 			m_eReconState = RECON_STATE_ENOUGH;
 
 			// Return all/most warriors/spears to normal unit AI since have enough recon.  Keep at least 1 explorer through Turn 100.
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_SKIP_FIRST_ONLY_IF_NO_EXPLORERS
+			bool bHaveDedicatedScout = false;
+			iUnitLoop = 0;
+			for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+			{
+				if (pLoopUnit->getUnitInfo().GetDefaultUnitAIType() == UNITAI_EXPLORE)
+				{
+					bHaveDedicatedScout = true;
+					break;
+				}
+			}
+			bool bSkipFirst = !bHaveDedicatedScout && GC.getGame().getGameTurn() < 100;
+#else
 			bool bSkipFirst = GC.getGame().getGameTurn() < 100;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_SKIP_FIRST_ONLY_IF_NO_EXPLORERS
+#ifdef AUI_MILITARY_AITYPE_FLIP
+			m_pPlayer->GetMilitaryAI()->DoUnitAITypeFlip(UNITAI_EXPLORE, true /*bRevert*/, iNumExploringUnits - (bSkipFirst ? 1 : 0) /*iMaxCount*/);
+#else
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ITERATOR
+			iUnitLoop = 0;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ITERATOR
 			for(pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
 			{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+				if(pLoopUnit->AI_getUnitAIType() == UNITAI_EXPLORE && pLoopUnit->getUnitInfo().GetDefaultUnitAIType() != UNITAI_EXPLORE)
+#else
 				if(pLoopUnit->AI_getUnitAIType() == UNITAI_EXPLORE && pLoopUnit->getUnitInfo().GetUnitAIType(UNITAI_ATTACK))
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 				{
 					if(bSkipFirst)
 					{
@@ -1993,30 +2226,46 @@ void CvEconomicAI::DoReconState()
 					}
 					else
 					{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+						pLoopUnit->AI_setUnitAIType((UnitAITypes)pLoopUnit->getUnitInfo().GetDefaultUnitAIType());
+#else
 						pLoopUnit->AI_setUnitAIType(UNITAI_ATTACK);
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 						if(GC.getLogging() && GC.getAILogging())
 						{
 							CvString strLogString;
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+							strLogString.Format("Assigning exploring %s back to its default AI, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+#else
 							strLogString.Format("Assigning exploring %s back to attack AI, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 							m_pPlayer->GetHomelandAI()->LogHomelandMessage(strLogString);
 						}
 					}
 				}
 			}
+#endif // AUI_MILITARY_AITYPE_FLIP
 		}
 	}
 
 	// NAVAL RECON ACROSS THE ENTIRE MAP
 
 	// No coastal cities?  Moot point...
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+	iCityLoop = 0;
+#else
 	CvCity* pLoopCity;
 	int iCityLoop;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
 	bool bFoundCoastalCity = false;
 	for(pLoopCity = m_pPlayer->firstCity(&iCityLoop); pLoopCity != NULL && !bFoundCoastalCity; pLoopCity = m_pPlayer->nextCity(&iCityLoop))
 	{
 		if(pLoopCity->isCoastal())
 		{
 			bFoundCoastalCity = true;
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
+			break;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ONLY_STARTING_LANDMASS_FOG_TILES_COUNT
 		}
 	}
 
@@ -2047,7 +2296,50 @@ void CvEconomicAI::DoReconState()
 
 		if(iStrategyWeight > iWeightThreshold/* || iNumExploringUnits == 0 && iNumCoastalTilesWithAdjacentFog > 50*/)
 		{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_EXPLORE_ASSIGNMENT_FROM_CITY
+#ifdef AUI_MILITARY_AITYPE_FLIP
+			int iExplorersNeeded = int(iNumExplorerDivisor * (sqrt((double)iStrategyWeight / (double)iWeightThreshold) - 1) + 0.5);
+			int iUnitsConverted = m_pPlayer->GetMilitaryAI()->DoUnitAITypeFlip(UNITAI_EXPLORE_SEA, false /*bRevert*/, iExplorersNeeded /*iMaxCount*/,
+				NO_DEFENSE_STATE /*eThresholdLandDefenseState*/, DEFENSE_STATE_CRITICAL /*eThresholdNavalDefenseState*/);
+			if (iExplorersNeeded > iUnitsConverted)
+			{
+				m_eNavalReconState = RECON_STATE_NEEDED;
+			}
+#else
+			if (m_pPlayer->GetMilitaryAI()->GetNavalDefenseState() < DEFENSE_STATE_CRITICAL)
+			{
+				iUnitLoop = 0;
+				for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+				{
+					if (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX && pLoopUnit->AI_getUnitAIType() != UNITAI_EXPLORE_SEA && pLoopUnit->getUnitInfo().GetUnitAIType(UNITAI_EXPLORE_SEA))
+					{
+						pLoopUnit->AI_setUnitAIType(UNITAI_EXPLORE_SEA);
+						if (GC.getLogging() && GC.getAILogging())
+						{
+							CvString strLogString;
+							strLogString.Format("Assigning explore sea unit AI to %s, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+							m_pPlayer->GetHomelandAI()->LogHomelandMessage(strLogString);
+						}
+						// Calculate the new amount of explorers we have
+						iStrategyWeight *= (iNumExplorerDivisor * iNumExplorerDivisor);
+						iNumExplorerDivisor++;
+						iStrategyWeight /= (iNumExplorerDivisor * iNumExplorerDivisor);
+						// If the new number is now enough, exit loop
+						if (iStrategyWeight <= iWeightThreshold)
+						{
+							break;
+						}
+					}
+				}
+			}
+			if (iStrategyWeight > iWeightThreshold)
+			{
+				m_eNavalReconState = RECON_STATE_NEEDED;
+			}
+#endif // AUI_MILITARY_AITYPE_FLIP
+#else
 			m_eNavalReconState = RECON_STATE_NEEDED;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_EXPLORE_ASSIGNMENT_FROM_CITY
 		}
 		else
 		{
@@ -2061,9 +2353,19 @@ void CvEconomicAI::DoReconState()
 
 				// Return all/most boats to normal unit AI since have enough recon
 				bool bSkipFirst = (m_eNavalReconState == RECON_STATE_NEUTRAL);
+#ifdef AUI_MILITARY_AITYPE_FLIP
+				m_pPlayer->GetMilitaryAI()->DoUnitAITypeFlip(UNITAI_EXPLORE_SEA, true /*bRevert*/, iNumExploringUnits - (bSkipFirst ? 1 : 0) /*iMaxCount*/);
+#else
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_ITERATOR
+				iUnitLoop = 0;
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_ITERATOR
 				for(pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
 				{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+					if(pLoopUnit->AI_getUnitAIType() == UNITAI_EXPLORE_SEA && pLoopUnit->getUnitInfo().GetDefaultUnitAIType() != UNITAI_EXPLORE_SEA)
+#else
 					if(pLoopUnit->AI_getUnitAIType() == UNITAI_EXPLORE_SEA && pLoopUnit->getUnitInfo().GetUnitAIType(UNITAI_ATTACK_SEA))
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 					{
 						if(bSkipFirst)
 						{
@@ -2071,16 +2373,25 @@ void CvEconomicAI::DoReconState()
 						}
 						else
 						{
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+							pLoopUnit->AI_setUnitAIType((UnitAITypes)pLoopUnit->getUnitInfo().GetDefaultUnitAIType());
+#else
 							pLoopUnit->AI_setUnitAIType(UNITAI_ATTACK_SEA);
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 							if(GC.getLogging() && GC.getAILogging())
 							{
 								CvString strLogString;
+#ifdef AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
+								strLogString.Format("Assigning naval explorer back to its default AI to %s, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+#else
 								strLogString.Format("Assigning naval explorer back to attack sea AI to %s, X: %d, Y: %d", pLoopUnit->getName().GetCString(), pLoopUnit->getX(), pLoopUnit->getY());
+#endif // AUI_ECONOMIC_FIX_DO_RECON_STATE_MALLEABLE_REMOVE_NONSCOUTS
 								m_pPlayer->GetHomelandAI()->LogHomelandMessage(strLogString);
 							}
 						}
 					}
 				}
+#endif // AUI_MILITARY_AITYPE_FLIP
 			}
 		}
 	}
@@ -3042,16 +3353,36 @@ bool EconomicAIHelpers::IsTestStrategy_TechLeader(CvPlayer* pPlayer)
 /// "Early Expansion" Player Strategy: An early Strategy simply designed to get player up to 3 Cities quickly.
 bool EconomicAIHelpers::IsTestStrategy_EarlyExpansion(CvPlayer* pPlayer)
 {
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
+	if (GC.getGame().isOption(GAMEOPTION_ONE_CITY_CHALLENGE) || pPlayer->isHuman())
+	{
+		return false;
+	}
+	if (pPlayer->getCapitalCity() == NULL || pPlayer->GetPlayerTraits()->IsNoAnnexing() || pPlayer->IsEmpireUnhappy() || 
+		pPlayer->GetNumUnitsWithDomain(DOMAIN_LAND, true) - pPlayer->GetNumUnitsWithUnitAI(UNITAI_EXPLORE, true) <= pPlayer->GetNumUnitsWithUnitAI(UNITAI_SETTLE, true))
+	{
+		return false; // Venice can't build settlers and we don't want to keep building settlers without escorts
+	}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
+
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	double dDesiredCities = pPlayer->GetEconomicAI()->GetEarlyCityNumberTarget();
+#else
 	int iDesiredCities;
+#endif // AUI_ECONOMIC_USE_DOUBLES
 	int iFlavorExpansion = 0;
 	int iFlavorGrowth = 0;
 
+#ifndef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 	if(GC.getGame().isOption(GAMEOPTION_ONE_CITY_CHALLENGE) && pPlayer->isHuman())
 	{
 		return false;
 	}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 
+#ifndef AUI_ECONOMIC_USE_DOUBLES
 	iDesiredCities = pPlayer->GetEconomicAI()->GetEarlyCityNumberTarget();
+#endif // AUI_ECONOMIC_USE_DOUBLES
 	for(int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes() && (iFlavorExpansion == 0 || iFlavorGrowth == 0); iFlavorLoop++)
 	{
 		if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_EXPANSION")
@@ -3064,20 +3395,102 @@ bool EconomicAIHelpers::IsTestStrategy_EarlyExpansion(CvPlayer* pPlayer)
 		}
 	}
 
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_ALWAYS_ACTIVE_IF_ALONE
+	// If we're the only ones on our continent, we use completely different logic
+	bool bAloneInArea = true;
+	CvPlot* pLoopPlot;
+	if (pPlayer->getCapitalCity())
+	{
+		int iStartArea = pPlayer->getCapitalCity()->getArea();
+		for (int iI = 0; iI < GC.getMap().numPlots(); iI++)
+		{
+			pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
+			if (pLoopPlot->getArea() == iStartArea)
+			{
+				if (pLoopPlot->isOwned() && pLoopPlot->getOwner() != pPlayer->GetID() && !GET_PLAYER(pLoopPlot->getOwner()).isMinorCiv())
+				{
+					bAloneInArea = false;
+				}
+			}
+		}
+	}
+	if (bAloneInArea)
+	{
+		CvArea* pArea = GC.getMap().getArea(pPlayer->getCapitalCity()->getArea());
+
+		// Is this area still one of the best to settle?
+		int iBestArea, iSecondBestArea;
+		pPlayer->GetBestSettleAreas(pPlayer->GetEconomicAI()->GetMinimumSettleFertility(), iBestArea, iSecondBestArea);
+		if (iBestArea == pArea->GetID() || iSecondBestArea == pArea->GetID())
+		{
+			return true;
+		}
+		else
+		{
+			return false;
+		}
+	}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_ALWAYS_ACTIVE_IF_ALONE
+
+#ifndef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_FLAVOR_APPLICATION
 	iDesiredCities = (iDesiredCities * iFlavorExpansion) / max(iFlavorGrowth, 1);
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_FLAVOR_APPLICATION
+
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	double dDifficulty = MAX(0, GC.getGame().getHandicapInfo().GetID() - 3);
+#else
 	int iDifficulty = max(0,GC.getGame().getHandicapInfo().GetID() - 3);
+#endif // AUI_ECONOMIC_USE_DOUBLES
+
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_FLAVOR_APPLICATION
+	iFlavorExpansion = MAX(GC.getFLAVOR_MIN_VALUE(), iFlavorExpansion);
+	iFlavorGrowth = MAX(GC.getFLAVOR_MIN_VALUE(), iFlavorGrowth);
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	dDifficulty /= 2.0;
+	dDifficulty += 1.0;
+	dDesiredCities *= log(iFlavorExpansion * pow(dDifficulty, 2.0)) / log((double)MAX(iFlavorGrowth, 2));
+#else
+	iDesiredCities *= int(log(iFlavorExpansion * pow((double)iDifficulty / 2.0 + 1.0, 2.0)) / log((double)MAX(iFlavorGrowth, 2)) + 0.5);
+#endif // AUI_ECONOMIC_USE_DOUBLES
+#else
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	dDesiredCities += dDifficulty;
+#else
 	iDesiredCities += iDifficulty;
+#endif // AUI_ECONOMIC_USE_DOUBLES
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_FLAVOR_APPLICATION
 
 	// scale this based on world size
 	const int iDefaultNumTiles = 80*52;
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	dDesiredCities = dDesiredCities * GC.getMap().numPlots() / iDefaultNumTiles + 1.0; // +1.0 for capital
+#else
 	iDesiredCities = (iDesiredCities * GC.getMap().numPlots()) / iDefaultNumTiles;
+#endif // AUI_ECONOMIC_USE_DOUBLES
+
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_SCALE_BY_PLAYER_COUNT
+	// adjustments for player count and minor civ count
+	const int iMajorCount = GC.getGame().countMajorCivsAlive();
+	const int iMinorCount = GC.getGame().countCivPlayersAlive() - iMajorCount;
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+	const double dDefaultCityCount = MAX(16 + 8 * dDesiredCities, (double)GC.getGame().getNumCivCities());
+	const double dTargetCityCount = MAX(iMinorCount + iMajorCount * dDesiredCities, (double)GC.getGame().getNumCivCities());
+	dDesiredCities *= dDefaultCityCount / dTargetCityCount;
+#else
+	const int iDefaultCityCount = MAX(16 + 8 * iDesiredCities, GC.getGame().getNumCivCities());
+	const int iTargetCityCount = MAX(iMinorCount + iMajorCount * iDesiredCities, GC.getGame().getNumCivCities());
+	iDesiredCities = iDesiredCities * iDefaultCityCount / iTargetCityCount;
+#endif // AUI_ECONOMIC_USE_DOUBLES
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_SCALE_BY_PLAYER_COUNT
 
 	// See how many unowned Tiles there are on this player's landmass
+#ifndef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 	if(pPlayer->getCapitalCity() != NULL)
 	{
 		// Make sure city specialization has gotten one chance to specialize the capital before we adopt this
 		//if(GC.getGame().getGameTurn() > GC.getAI_CITY_SPECIALIZATION_EARLIEST_TURN())
 		{
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 			CvArea* pArea = GC.getMap().getArea(pPlayer->getCapitalCity()->getArea());
 
 			// Is this area still one of the best to settle?
@@ -3092,16 +3505,74 @@ bool EconomicAIHelpers::IsTestStrategy_EarlyExpansion(CvPlayer* pPlayer)
 				int iOwnageRatio = iNumOwnedTiles * 100 / iNumTiles;
 				int iNumCities = pPlayer->getNumCities() - pPlayer->GetNumPuppetCities();
 				int iSettlersOnMap = pPlayer->GetNumUnitsWithUnitAI(UNITAI_SETTLE, true);
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_CAPTURED_BARBARIAN_SETTLERS_COUNT
+				CvPlayerAI& BarbPlayer = GET_PLAYER(BARBARIAN_PLAYER);
+				CvUnit* pLoopUnit = NULL;
+				int iLoop;
+				for (pLoopUnit = BarbPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = BarbPlayer.nextUnit(&iLoop))
+				{
+					if (pLoopUnit->GetOriginalOwner() == pPlayer->GetID() && pLoopUnit->AI_getUnitAIType() == UNITAI_SETTLE)
+					{
+						iSettlersOnMap++;
+					}
+				}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_CAPTURED_BARBARIAN_SETTLERS_COUNT
 
 				if(iOwnageRatio < GC.getAI_STRATEGY_AREA_IS_FULL_PERCENT()
-				        && (iNumCities + iSettlersOnMap) < iDesiredCities
-				        && iNumUnownedTiles >= GC.getAI_STRATEGY_EARLY_EXPANSION_NUM_UNOWNED_TILES_REQUIRED())
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+						&& (iNumCities + iSettlersOnMap) < int(dDesiredCities + 0.5)
+#else
+						&& (iNumCities + iSettlersOnMap) < iDesiredCities
+#endif // AUI_ECONOMIC_USE_DOUBLES
+						&& iNumUnownedTiles >= GC.getAI_STRATEGY_EARLY_EXPANSION_NUM_UNOWNED_TILES_REQUIRED())
 				{
 					return true;
 				}
+#ifdef AUI_ECONOMIC_EARLY_EXPANSION_REPLACE_OWNED_TILE_CHECKS_WITH_DISTANCE_CHECK
+				// Not actually replacing the check, since it can still fire, but if the checks return false, this distance check thing is run
+#ifdef AUI_ECONOMIC_USE_DOUBLES
+				else if ((iNumCities + iSettlersOnMap) < int(dDesiredCities + 0.5))
+#else
+				else if ((iNumCities + iSettlersOnMap) < iDesiredCities)
+#endif // AUI_ECONOMIC_USE_DOUBLES
+				{
+					if (pPlayer->getCapitalCity())
+					{
+						CvPlot* pLoopPlot;
+						int iCityLoop;
+						CvCity* pLoopCity;
+						const int iRange = AUI_ECONOMIC_EARLY_EXPANSION_REPLACE_OWNED_TILE_CHECKS_WITH_DISTANCE_CHECK;
+						int iStartArea = pPlayer->getCapitalCity()->getArea();
+						for (pLoopCity = pPlayer->firstCity(&iCityLoop); pLoopCity != NULL && pLoopCity->getArea() == iStartArea; pLoopCity = pPlayer->nextCity(&iCityLoop))
+						{
+							int iMaxDX, iDY, iDX;
+							for (iDY = -iRange; iDY <= iRange; iDY++)
+							{
+#ifdef AUI_FAST_COMP
+								iMaxDX = iRange - FASTMAX(0, iDY);
+								for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+								iMaxDX = iRange - MAX(0, iDY);
+								for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+								{
+									// No need for range check because loops are set up properly
+									pLoopPlot = plotXY(pLoopCity->getX(), pLoopCity->getY(), iDX, iDY);
+									if (pLoopPlot && pLoopPlot->getArea() == iStartArea && pLoopPlot->getFoundValue(pPlayer->GetID()) >= pPlayer->GetEconomicAI()->GetMinimumSettleFertility())
+									{
+										return true;
+									}
+								}
+							}
+						}
+					}
+				}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_REPLACE_OWNED_TILE_CHECKS_WITH_DISTANCE_CHECK
 			}
+#ifndef AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 		}
 	}
+#endif // AUI_ECONOMIC_EARLY_EXPANSION_TWEAKED_EARLIER_CHECKS
 
 	return false;
 }
@@ -3892,6 +4363,7 @@ bool EconomicAIHelpers::IsTestStrategy_ExpandLikeCrazy(EconomicAIStrategyTypes e
 		return false;
 	}
 
+#ifndef AUI_ECONOMIC_FIX_EXPAND_LIKE_CRAZY_REMOVE_HOLDOVER_CULTURE_CHECK
 	// Never run this if we are going for a cultural victory since it will derail that
 	AIGrandStrategyTypes eGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE");
 	if(eGrandStrategy != NO_AIGRANDSTRATEGY)
@@ -3905,6 +4377,7 @@ bool EconomicAIHelpers::IsTestStrategy_ExpandLikeCrazy(EconomicAIStrategyTypes e
 			}
 		}
 	}
+#endif // AUI_ECONOMIC_FIX_EXPAND_LIKE_CRAZY_REMOVE_HOLDOVER_CULTURE_CHECK
 
 	int iFlavorExpansion = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_EXPANSION"));
 	CvEconomicAIStrategyXMLEntry* pStrategy = pPlayer->GetEconomicAI()->GetEconomicAIStrategies()->GetEntry(eStrategy);
@@ -3938,7 +4411,11 @@ bool EconomicAIHelpers::IsTestStrategy_GS_Culture(CvPlayer* pPlayer)
 
 	if(eGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eGrandStrategy))
+#else
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eGrandStrategy)
+#endif // AUI_GS_PRIORITY_RATIO
 		{
 			return true;
 		}
@@ -3954,7 +4431,11 @@ bool EconomicAIHelpers::IsTestStrategy_GS_Conquest(CvPlayer* pPlayer)
 
 	if(eGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eGrandStrategy))
+#else
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eGrandStrategy)
+#endif // AUI_GS_PRIORITY_RATIO
 		{
 			return true;
 		}
@@ -3970,7 +4451,11 @@ bool EconomicAIHelpers::IsTestStrategy_GS_Diplomacy(CvPlayer* pPlayer)
 
 	if(eGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eGrandStrategy))
+#else
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eGrandStrategy)
+#endif // AUI_GS_PRIORITY_RATIO
 		{
 			return true;
 		}
@@ -3986,7 +4471,11 @@ bool EconomicAIHelpers::IsTestStrategy_GS_Spaceship(CvPlayer* pPlayer)
 
 	if(eGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eGrandStrategy))
+#else
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eGrandStrategy)
+#endif // AUI_GS_PRIORITY_RATIO
 		{
 			return true;
 		}

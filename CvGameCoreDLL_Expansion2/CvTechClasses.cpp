@@ -697,6 +697,17 @@ void CvPlayerTechs::Reset()
 							m_peCivTechUniqueBuildings[iTech] = eBuilding;
 						}
 					}
+#ifdef AUI_PLAYERTECHS_RESET_IDEOLOGY_UNLOCKERS_COUNT_AS_UNIQUE
+					// Does this building unlock an ideology?
+					if (pkBuildingInfo->GetXBuiltTriggersIdeologyChoice() > 0)
+					{
+						int iTech = pkBuildingInfo->GetPrereqAndTech();
+						if (iTech != NO_TECH)
+						{
+							m_piCivTechPriority[iTech] *= GC.getTECH_PRIORITY_UNIQUE_ITEM();
+						}
+					}
+#endif // AUI_PLAYERTECHS_RESET_IDEOLOGY_UNLOCKERS_COUNT_AS_UNIQUE
 				}
 			}
 
@@ -1529,6 +1540,14 @@ void CvPlayerTechs::AddFlavorAsStrategies(int iPropagatePercent)
 
 		int iPersonalityFlavorValue = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes) iFlavor);
 
+#ifdef AUI_PLAYERTECHS_ADD_FLAVOR_AS_STRATEGIES_USE_SCIENCE_FLAVOR_BOOST
+		if ((FlavorTypes)iFlavor == (FlavorTypes)GC.getInfoTypeForString("FLAVOR_SCIENCE"))
+		{
+			iCurrentFlavorValue = m_pPlayer->GetGrandStrategyAI()->ScienceFlavorBoost() * MAX(1, iCurrentFlavorValue);
+			iPersonalityFlavorValue = m_pPlayer->GetGrandStrategyAI()->ScienceFlavorBoost() * MAX(1, iPersonalityFlavorValue);
+		}
+#endif // AUI_PLAYERTECHS_ADD_FLAVOR_AS_STRATEGIES_USE_SCIENCE_FLAVOR_BOOST
+
 		// this should give a more even blend between the personality and long term strategy and the more fickle current needs
 		// in the beginning of the game it will be responsive to current events, but later it should try to go for the goal more strongly
 		int iFlavorValue = ((iCurrentFlavorValue * (1000 - iGameProgressFactor)) + (iPersonalityFlavorValue * iGameProgressFactor)) / 1000;
@@ -1962,6 +1981,14 @@ void CvTeamTechs::SetResearchProgressTimes100(TechTypes eIndex, int iNewValue, P
 		
 		int iOverflow = iResearchProgress - iResearchCost;
 
+		// April 2014 Balance Patch change - EFB
+		//    Don't allow the overflow to get out of hand
+		int iMaxOverflow = GetMaxResearchOverflow(eIndex, ePlayer);
+		if (iOverflow > iMaxOverflow)
+		{
+			iOverflow = iMaxOverflow;
+		}
+
 		if(iOverflow >= 0)
 		{
 			GET_PLAYER(ePlayer).changeOverflowResearchTimes100(iOverflow);
@@ -2099,4 +2126,27 @@ int CvTeamTechs::ChangeResearchProgressPercent(TechTypes eIndex, int iPercent, P
 	}
 
 	return iBeakers;
+}
+
+// PRIVATE FUNCTIONS
+
+int CvTeamTechs::GetMaxResearchOverflow(TechTypes eTech, PlayerTypes ePlayer) const
+{
+	CvPlayer &kPlayer = GET_PLAYER(ePlayer);
+
+	// 5 turns of science is a reasonable allowance of overflow (about equal to a standard research agreement award)
+	int iReturnValue = kPlayer.GetScienceTimes100() * 5;   
+
+	// Alternatively let it be the raw cost of the tech (times 100)
+	CvTechEntry* pkTechInfo = GC.getTechInfo(eTech);
+	if(pkTechInfo == NULL)
+	{
+		return 0;
+	}
+
+	int iCost = pkTechInfo->GetResearchCost() * 100;
+
+	iReturnValue = max(iCost, iReturnValue);
+
+	return iReturnValue;
 }

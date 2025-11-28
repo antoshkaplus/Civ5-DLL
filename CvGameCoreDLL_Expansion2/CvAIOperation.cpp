@@ -498,8 +498,15 @@ bool CvAIOperation::CheckOnTarget()
 {
 	int iUnitID;
 	CvUnit* pCivilian;
+#ifdef AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
+	pCivilian = NULL;
+#endif // AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
 	CvPlot* pCivilianPlot = NULL;
+#ifdef AUI_OPERATION_FIX_CHECK_ON_TARGET_POSSIBLE_NULL_POINTER
+	CvUnit* pEscort = NULL;
+#else
 	CvPlot* pEscortPlot;
+#endif // AUI_OPERATION_FIX_CHECK_ON_TARGET_POSSIBLE_NULL_POINTER
 
 	if(GetFirstArmyID() == -1)
 	{
@@ -533,14 +540,55 @@ bool CvAIOperation::CheckOnTarget()
 					}
 					else
 					{
+#ifdef AUI_OPERATION_FIX_CHECK_ON_TARGET_POSSIBLE_NULL_POINTER
+						pEscort = GET_PLAYER(m_eOwner).getUnit(pThisArmy->GetNextUnitID());
+						if (pEscort && pCivilianPlot == pEscort->plot())
+#else
 						pEscortPlot = GET_PLAYER(m_eOwner).getUnit(pThisArmy->GetNextUnitID())->plot();
 						if(pCivilianPlot == pEscortPlot)
+#endif // AUI_OPERATION_FIX_CHECK_ON_TARGET_POSSIBLE_NULL_POINTER
 						{
 							ArmyInPosition(pThisArmy);
 							return true;
 						}
 					}
 				}
+#ifdef AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
+				else if (pCivilian && m_eCurrentState == AI_OPERATION_STATE_RECRUITING_UNITS)
+				{
+					// try to get the escort from existing units that are waiting around
+					GrabUnitsFromTheReserves(pCivilianPlot, GC.getMap().plot(m_iTargetX, m_iTargetY));
+					if (pThisArmy->GetNumSlotsFilled() > 1)
+					{
+						pThisArmy->SetArmyAIState(ARMYAISTATE_WAITING_FOR_UNITS_TO_CATCH_UP);
+						m_eCurrentState = AI_OPERATION_STATE_GATHERING_FORCES;
+					}
+					else
+					{
+						// Make sure a city isn't building a unit for this operation already
+						if (m_viListOfUnitsCitiesHaveCommittedToBuild.size() == 0)
+						{
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS
+							if (m_eOwner == -1 || (GET_PLAYER(m_eOwner).getNumCities() > 1 && GET_PLAYER(m_eOwner).GetDiplomacyAI()->GetBoldness()
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_BINOMIAL
+								+ GC.getGame().getJonRandNumBinom(AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE, "Brave Settler Roll")
+#else
+								+ GC.getGame().getJonRandNum(AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE, "Brave Settler Roll")
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_BINOMIAL
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE
+	> AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS)) // unless we'd rather play it safe
+#else
+							if (eOwner == -1 || GET_PLAYER(eOwner).getNumCities() > 1 || GET_PLAYER(eOwner).GetDiplomacyAI()->GetBoldness() > 5) // unless we'd rather play it safe
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS
+							{
+								ArmyInPosition(pThisArmy);
+								return true;
+							}
+						}
+					}
+				}
+#endif // AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
 			}
 			else
 			{
@@ -1596,6 +1644,9 @@ static CvUnit* GetClosestUnit(CvOperationSearchUnitList& kSearchList, CvPlot* pk
 		std::stable_sort(kSearchList.begin(), kSearchList.end());
 
 		int iBestDistance = MAX_INT;
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
+		int iBestStrength = 0;
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
 		CvIgnoreUnitsPathFinder& kPathFinder = GC.getIgnoreUnitsPathFinder();
 		for (CvOperationSearchUnitList::iterator itr = kSearchList.begin(); itr != kSearchList.end(); ++itr)
 		{
@@ -1621,21 +1672,117 @@ static CvUnit* GetClosestUnit(CvOperationSearchUnitList& kSearchList, CvPlot* pk
 					iPathDistance = kPathFinder.GetPathLength();
 			}
 
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+			if (pkLoopUnit->getDropRange() > 0)
+			{
+				if (pkMusterPlot != NULL && plotDistance(pkLoopUnit->getX(), pkLoopUnit->getY(), pkMusterPlot->getX(), pkMusterPlot->getY()) <= pkLoopUnit->getDropRange())
+				{
+					if (pkLoopUnit->canParadropAt(pkMusterPlot, pkMusterPlot->getX(), pkMusterPlot->getY()))
+					{
+						iPathDistance = 0;
+					}
+					else
+					{
+						CvPlot* pAdjacentPlot;
+						for (int jJ = 0; jJ < NUM_DIRECTION_TYPES; jJ++)
+						{
+							pAdjacentPlot = plotDirection(pkMusterPlot->getX(), pkMusterPlot->getY(), ((DirectionTypes)jJ));
+							if (pAdjacentPlot != NULL)
+							{
+								if (pkLoopUnit->canParadropAt(pAdjacentPlot, pAdjacentPlot->getX(), pAdjacentPlot->getY()))
+								{
+									iPathDistance = MIN(1, iPathDistance);
+									break;
+								}
+							}
+						}
+					}
+				}
+				else if (pkMusterPlot == NULL && pkTarget != NULL && plotDistance(pkLoopUnit->getX(), pkLoopUnit->getY(), pkTarget->getX(), pkTarget->getY()) <= pkLoopUnit->getDropRange())
+				{
+					if (pkLoopUnit->canParadropAt(pkTarget, pkTarget->getX(), pkTarget->getY()))
+					{
+						iPathDistance = 0;
+					}
+					else
+					{
+						CvPlot* pAdjacentPlot;
+						for (int jJ = 0; jJ < NUM_DIRECTION_TYPES; jJ++)
+						{
+							pAdjacentPlot = plotDirection(pkTarget->getX(), pkTarget->getY(), ((DirectionTypes)jJ));
+							if (pAdjacentPlot != NULL)
+							{
+								if (pkLoopUnit->canParadropAt(pAdjacentPlot, pAdjacentPlot->getX(), pAdjacentPlot->getY()))
+								{
+									iPathDistance = MIN(1, iPathDistance);
+									break;
+								}
+							}
+						}
+					}
+				}
+			}
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+
+#ifndef AUI_OPERATION_GET_CLOSEST_UNIT_NO_EARLY_BREAK
 			// Reasonably close?
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+			if (iPathDistance <= iDistance && iPathDistance <= iBestDistance && pkLoopUnit->getDropRange() == 0)
+#else
 			if (iPathDistance <= iDistance && iPathDistance <= iBestDistance)
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
 			{
 				pkBestUnit = pkLoopUnit;
 				break;
 			}
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_NO_EARLY_BREAK
 
 			if (iPathDistance < iBestDistance)
 			{
 				pkBestUnit = pkLoopUnit;
 				iBestDistance = iPathDistance;
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
+				iBestStrength = pkLoopUnit->GetBaseCombatStrengthConsideringDamage();
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
 			}
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
+			else if (iPathDistance == iBestDistance)
+			{
+				if (pkBestUnit)
+				{
+					// Civilian units compare HP
+					if (!pkBestUnit->IsCombatUnit() && !pkLoopUnit->IsCombatUnit())
+					{
+						if (pkLoopUnit->GetCurrHitPoints() > pkBestUnit->GetCurrHitPoints())
+						{
+							pkBestUnit = pkLoopUnit;
+						}
+					}
+					// Military units compare strength
+					else
+					{
+						int iLoopStrength = pkLoopUnit->GetBaseCombatStrengthConsideringDamage();
+						if (iLoopStrength > iBestStrength)
+						{
+							pkBestUnit = pkLoopUnit;
+							iBestStrength = iLoopStrength;
+						}
+					}
+				}
+				else
+				{
+					pkBestUnit = pkLoopUnit;
+					iBestStrength = pkLoopUnit->GetBaseCombatStrengthConsideringDamage();
+				}
+			}
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_GET_STRONGEST
 
 			// Were we far away?  If so, this is probably the best we are going to do
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+			if (iDistance >= GC.getAI_HOMELAND_ESTIMATE_TURNS_DISTANCE() && pkLoopUnit->getDropRange() == 0)
+#else
 			if (iDistance >= GC.getAI_HOMELAND_ESTIMATE_TURNS_DISTANCE())
+#endif // #ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
 				break;
 		}
 	}
@@ -1671,14 +1818,151 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 			const CvFormationSlotEntry& thisSlotEntry = thisFormation->getFormationSlotEntry(thisOperationSlot.m_iSlotID);
 			bool bMustBeDeepWaterNaval = GET_TEAM(ownerPlayer.getTeam()).canEmbarkAllWaterPassage() && thisFormation->IsRequiresNavalUnitConsistency();
 
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CALCULATE_PERFECT_MATCH_FIRST
+			// PERFECT UNIT TYPE ONLY (Both primary and secondary match)
 			int iLoop = 0;
+			for (CvUnit* pLoopUnit = ownerPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = ownerPlayer.nextUnit(&iLoop))
+			{
+				const UnitAITypes eLoopUnitAIType = pLoopUnit->AI_getUnitAIType();
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				const UnitAITypes eLoopUnitDefaultAIType = (UnitAITypes)pLoopUnit->getUnitInfo().GetDefaultUnitAIType();
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+
+				// Make sure he's not needed by the tactical AI or already in an army or scouting
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+				if (pLoopUnit->canRecruitFromTacticalAI() && (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX || 
+					(ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetArmyAIState() == ARMYAISTATE_WAITING_FOR_UNITS_TO_REINFORCE &&
+					ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetNumSlotsFilled() > pThisArmy->GetNumSlotsFilled())) &&
+#else
+				if (pLoopUnit->canRecruitFromTacticalAI() && pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX &&
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) && 
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA))
+#else
+					eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#else
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) &&
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA) && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#else
+					eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
+				{
+					// Is this unit one of the requested types?
+					CvUnitEntry* unitInfo = GC.getUnitInfo(pLoopUnit->getUnitType());
+					if (unitInfo == NULL)
+						continue;
+
+					// PRIMARY UNIT TYPE (ONLY)
+
+					if (unitInfo->GetUnitAIType((UnitAITypes)thisSlotEntry.m_primaryUnitType) && unitInfo->GetUnitAIType((UnitAITypes)thisSlotEntry.m_secondaryUnitType))
+					{
+						// Is his health okay?
+						if (!pLoopUnit->IsCombatUnit() || pLoopUnit->GetCurrHitPoints() >= pLoopUnit->GetMaxHitPoints() * GC.getAI_OPERATIONAL_PERCENT_HEALTH_FOR_OPERATION() / 100)
+						{
+							// Not finishing up an operation?
+							if (pLoopUnit->GetDeployFromOperationTurn() + GC.getAI_TACTICAL_MAP_TEMP_ZONE_TURNS() < GC.getGame().getGameTurn())
+							{
+								if ((!IsAllNavalOperation() && !IsMixedLandNavalOperation()) || pLoopUnit->getDomainType() == DOMAIN_SEA || pLoopUnit->CanEverEmbark())
+								{
+									if (!bMustBeDeepWaterNaval || pLoopUnit->getDomainType() != DOMAIN_SEA || !pLoopUnit->isTerrainImpassable(TERRAIN_OCEAN))
+									{
+										// Get raw distance to the muster point or target
+										CvPlot* pkLoopUnitPlot = pLoopUnit->plot();
+										int iDistance;
+										if (pMusterPlot != NULL)
+										{
+											iDistance = plotDistance(pkLoopUnitPlot->getX(), pkLoopUnitPlot->getY(), pMusterPlot->getX(), pMusterPlot->getY());
+											// This define is needed because iDistance feeds into GetClosestUnit
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
+											if (pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea() && pLoopUnit->getDropRange() == 0)
+#else
+											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
+											if (pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea())
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+											{
+												iDistance *= 2;
+											}
+										}
+										else
+										{
+											if (pTargetToUse != NULL)
+												iDistance = plotDistance(pkLoopUnitPlot->getX(), pkLoopUnitPlot->getY(), pTargetToUse->getX(), pTargetToUse->getY());
+											else
+											{
+												CvAssertMsg(0, "No muster or target!");
+												iDistance = MAX_INT;
+											}
+										}
+
+										kSearchList.push_back(CvOperationSearchUnit(pLoopUnit, iDistance));
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+			pBestUnit = GetClosestUnit(kSearchList, pMusterPlot, pTargetToUse, NeedToCheckPathToTarget());
+
+			// Did we find one?
+			if (pBestUnit != NULL)
+			{
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				if (pBestUnit->AI_getUnitAIType() != thisSlotEntry.m_primaryUnitType)
+					pBestUnit->AI_setUnitAIType((UnitAITypes)thisSlotEntry.m_primaryUnitType);
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				pThisArmy->AddUnit(pBestUnit->GetID(), thisOperationSlot.m_iSlotID);
+				if (GC.getLogging() && GC.getAILogging())
+				{
+					strMsg.Format("Found perfect unit for muster at x=%d y=%d, target of x=%d y=%d", (pMusterPlot) ? pMusterPlot->getX() : -1, (pMusterPlot) ? pMusterPlot->getY() : -1, (pTargetToUse) ? pTargetToUse->getX() : -1, (pTargetToUse) ? pTargetToUse->getY() : -1);
+					LogOperationSpecialMessage(strMsg);
+				}
+				return true;
+			}
+
+			kSearchList.clear();
+
+			iLoop = 0;
+#else
+			int iLoop = 0;
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CALCULATE_PERFECT_MATCH_FIRST
 			for(CvUnit* pLoopUnit = ownerPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = ownerPlayer.nextUnit(&iLoop))
 			{
 				const UnitAITypes eLoopUnitAIType = pLoopUnit->AI_getUnitAIType();
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				const UnitAITypes eLoopUnitDefaultAIType = (UnitAITypes)pLoopUnit->getUnitInfo().GetDefaultUnitAIType();
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
 
 				// Make sure he's not needed by the tactical AI or already in an army or scouting
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+				if (pLoopUnit->canRecruitFromTacticalAI() && (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX ||
+					(ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetArmyAIState() == ARMYAISTATE_WAITING_FOR_UNITS_TO_REINFORCE && 
+					ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetNumSlotsFilled() > pThisArmy->GetNumSlotsFilled())) &&
+#else
 				if(pLoopUnit->canRecruitFromTacticalAI() && pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX &&
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) && 
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA))
+#else
+					eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#else
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) &&
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA) && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#else
 				        eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
 				{
 					// Is this unit one of the requested types?
 					CvUnitEntry* unitInfo = GC.getUnitInfo(pLoopUnit->getUnitType());
@@ -1705,8 +1989,14 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 										if(pMusterPlot != NULL)
 										{
 											iDistance = plotDistance(pkLoopUnitPlot->getX(), pkLoopUnitPlot->getY(), pMusterPlot->getX(), pMusterPlot->getY());
+// This define is needed because iDistance feeds into GetClosestUnit
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
+											if(pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea() && pLoopUnit->getDropRange() == 0)
+#else
 											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
 											if(pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea())
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
 											{
 												iDistance *= 2;
 											}
@@ -1736,6 +2026,10 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 			// Did we find one?
 			if(pBestUnit != NULL)
 			{
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				if (pBestUnit->AI_getUnitAIType() != thisSlotEntry.m_primaryUnitType)
+					pBestUnit->AI_setUnitAIType((UnitAITypes)thisSlotEntry.m_primaryUnitType);
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
 				pThisArmy->AddUnit(pBestUnit->GetID(), thisOperationSlot.m_iSlotID);
 				return true;
 			}
@@ -1749,14 +2043,40 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 			}
 
 			kSearchList.clear();
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_ITERATOR
+			iLoop = 0;
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_ITERATOR
 			// Loop again this time through secondary units
 			for(CvUnit* pLoopUnit = ownerPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = ownerPlayer.nextUnit(&iLoop))
 			{
 				const UnitAITypes eLoopUnitAIType = pLoopUnit->AI_getUnitAIType();
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				const UnitAITypes eLoopUnitDefaultAIType = (UnitAITypes)pLoopUnit->getUnitInfo().GetDefaultUnitAIType();
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
 
 				// Make sure he's not needed by the tactical AI or already in an army or scouting
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+				if (pLoopUnit->canRecruitFromTacticalAI() && (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX ||
+					(ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetArmyAIState() == ARMYAISTATE_WAITING_FOR_UNITS_TO_REINFORCE &&
+					ownerPlayer.getArmyAI(pLoopUnit->getArmyID())->GetNumSlotsFilled() > pThisArmy->GetNumSlotsFilled())) &&
+#else
 				if(pLoopUnit->canRecruitFromTacticalAI() && pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX &&
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_UNITS_IN_WAITING_ARMIES
+#ifdef AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) && 
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA))
+#else
+					eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#else
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+					(eLoopUnitAIType != UNITAI_EXPLORE || eLoopUnitDefaultAIType != UNITAI_EXPLORE) &&
+					(eLoopUnitAIType != UNITAI_EXPLORE_SEA || eLoopUnitDefaultAIType != UNITAI_EXPLORE_SEA) && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#else
 				        eLoopUnitAIType != UNITAI_EXPLORE && eLoopUnitAIType != UNITAI_EXPLORE_SEA && pLoopUnit->getDropRange() == 0 /* no paratroopers */)
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+#endif // AUI_OPERATION_FIND_BEST_FIT_RESERVE_CONSIDER_PARATROOPERS
 				{
 					// Is this unit one of the requested types?
 					CvUnitEntry* unitInfo = GC.getUnitInfo(pLoopUnit->getUnitType());
@@ -1783,8 +2103,14 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 										if(pMusterPlot != NULL)
 										{
 											iDistance = plotDistance(pkLoopUnitPlot->getX(), pkLoopUnitPlot->getY(), pMusterPlot->getX(), pMusterPlot->getY());
+// This define is needed because iDistance feeds into GetClosestUnit
+#ifdef AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
+											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
+											if (pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea() && pLoopUnit->getDropRange() == 0)
+#else
 											// Double the distance if this is a land unit on a different landmass (it's dangerous to go over water!)
 											if(pMusterPlot != NULL && pLoopUnit->getDomainType() == DOMAIN_LAND && pkLoopUnitPlot->getArea() != pMusterPlot->getArea())
+#endif // AUI_OPERATION_GET_CLOSEST_UNIT_PARADROP
 											{
 												iDistance *= 2;
 											}
@@ -1814,6 +2140,10 @@ bool CvAIOperation::FindBestFitReserveUnit(OperationSlot thisOperationSlot, CvPl
 			// Did we find one?
 			if(pBestUnit != NULL)
 			{
+#ifdef AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
+				if (pBestUnit->AI_getUnitAIType() != thisSlotEntry.m_secondaryUnitType)
+					pBestUnit->AI_setUnitAIType((UnitAITypes)thisSlotEntry.m_secondaryUnitType);
+#endif // AUI_OPERATION_FIX_FIND_BEST_FIT_RESERVE_CONSIDER_SCOUTING_NONSCOUTS
 				pThisArmy->AddUnit(pBestUnit->GetID(), thisOperationSlot.m_iSlotID);
 				return true;
 			}
@@ -2950,6 +3280,22 @@ bool CvAIEscortedOperation::RetargetCivilian(CvUnit* pCivilian, CvArmyAI* pArmy)
 	// If this is a new target, switch to it
 	else if(pBetterTarget != GetTargetPlot())
 	{
+#ifdef AUI_OPERATION_FIX_RETARGET_CIVILIAN_ABORT_IF_UNREACHABLE_ESCORT
+		std::vector<int> aiUnitsToRemove;
+		for (UnitHandle pUnit = pArmy->GetFirstUnit(); pUnit.pointer(); pUnit = pArmy->GetNextUnit())
+		{
+			if (TurnsToReachTarget(pUnit, pBetterTarget) == MAX_INT)
+			{
+				aiUnitsToRemove.push_back(pUnit->GetID());
+			}
+		}
+		for (std::vector<int>::iterator it = aiUnitsToRemove.begin(); it != aiUnitsToRemove.end(); ++it)
+		{
+			pArmy->RemoveUnit((*it));
+		}
+		if ((m_eCurrentState) == AI_OPERATION_STATE_ABORTED)
+			return false;
+#endif // AUI_OPERATION_FIX_RETARGET_CIVILIAN_ABORT_IF_UNREACHABLE_ESCORT
 		SetTargetPlot(pBetterTarget);
 		pArmy->SetGoalPlot(pBetterTarget);
 	}
@@ -3043,7 +3389,19 @@ void CvAIOperationFoundCity::Init(int iID, PlayerTypes eOwner, PlayerTypes /*eEn
 				{
 					// There was no escort immediately available.  Let's look for a "safe" city site instead
 
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS
+					if (eOwner == -1 || (GET_PLAYER(eOwner).getNumCities() > 1 && GET_PLAYER(eOwner).GetDiplomacyAI()->GetBoldness() 
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE
+#ifdef AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_BINOMIAL
+						+ GC.getGame().getJonRandNumBinom(AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE, "Brave Settler Roll")
+#else
+						+ GC.getGame().getJonRandNum(AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE, "Brave Settler Roll")
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_BINOMIAL
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_RANDOM_VALUE
+						> AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS)) // unless we'd rather play it safe
+#else
 					if (eOwner == -1 || GET_PLAYER(eOwner).getNumCities() > 1 || GET_PLAYER(eOwner).GetDiplomacyAI()->GetBoldness() > 5) // unless we'd rather play it safe
+#endif // AUI_OPERATION_FOUND_CITY_TWEAKED_NO_ESCORT_BOLDNESS
 					{
 						pNewTarget = FindBestTarget(pOurCivilian, true);
 					}
@@ -3100,15 +3458,18 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 	bool bStateChanged = false;
 	CvUnit* pSettler = 0, *pEscort = 0;
 	CvString strMsg;
+#ifdef AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
+	CvPlot* pNewTarget;
+#endif // AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
 
-	switch(m_eCurrentState)
+	switch (m_eCurrentState)
 	{
 		// If we were gathering forces, we have to insist that any escort is in the same plot as the settler.
 		// If not we'll fall through and just stay in this state.
 	case AI_OPERATION_STATE_GATHERING_FORCES:
 
 		// No escort, can just let base class handle it
-		if(!m_bEscorted)
+		if (!m_bEscorted)
 		{
 			return CvAIOperation::ArmyInPosition(pArmy);
 		}
@@ -3117,12 +3478,12 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 		else
 		{
 			iUnitID = pArmy->GetFirstUnitID();
-			if(iUnitID != -1)
+			if (iUnitID != -1)
 			{
 				pSettler = GET_PLAYER(m_eOwner).getUnit(iUnitID);
 			}
 			iUnitID = pArmy->GetNextUnitID();
-			if(iUnitID != -1)
+			if (iUnitID != -1)
 			{
 				pEscort = GET_PLAYER(m_eOwner).getUnit(iUnitID);
 			}
@@ -3133,13 +3494,13 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 				m_eAbortReason = AI_ABORT_ESCORT_DIED;
 				return true;
 			}
-			if(pSettler != NULL && pEscort != NULL && pSettler->plot() == pEscort->plot())
+			if (pSettler != NULL && pEscort != NULL && pSettler->plot() == pEscort->plot())
 			{
 				// let's see if the target still makes sense (this is modified from RetargetCivilian)
 				CvPlot* pBetterTarget = FindBestTarget(pSettler, true);
 
 				// No targets at all!  Abort
-				if(pBetterTarget == NULL)
+				if (pBetterTarget == NULL)
 				{
 					m_eCurrentState = AI_OPERATION_STATE_ABORTED;
 					m_eAbortReason = AI_ABORT_NO_TARGET;
@@ -3164,16 +3525,16 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 
 		// Now get the settler
 		iUnitID = pArmy->GetFirstUnitID();
-		if(iUnitID != -1)
+		if (iUnitID != -1)
 		{
 			pSettler = GET_PLAYER(m_eOwner).getUnit(iUnitID);
 		}
 
-		if(pSettler != NULL)
+		if (pSettler != NULL)
 		{
-			if((GetTargetPlot()->getOwner() != NO_PLAYER && GetTargetPlot()->getOwner() != m_eOwner) || GetTargetPlot()->IsAdjacentOwnedByOtherTeam(pSettler->getTeam()))
+			if ((GetTargetPlot()->getOwner() != NO_PLAYER && GetTargetPlot()->getOwner() != m_eOwner) || GetTargetPlot()->IsAdjacentOwnedByOtherTeam(pSettler->getTeam()))
 			{
-				if(GC.getLogging() && GC.getAILogging())
+				if (GC.getLogging() && GC.getAILogging())
 				{
 					strMsg.Format("Now at target but can no longer settle here. Target was (X=%d Y=%d)", GetTargetPlot()->getX(), GetTargetPlot()->getY());
 					LogOperationSpecialMessage(strMsg);
@@ -3181,21 +3542,21 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 				RetargetCivilian(pSettler, pArmy);
 				pSettler->finishMoves();
 				iUnitID = pArmy->GetNextUnitID();
-				if(iUnitID != -1)
+				if (iUnitID != -1)
 				{
 					pEscort = GET_PLAYER(m_eOwner).getUnit(iUnitID);
 					pEscort->finishMoves();
 				}
 			}
 			// If the settler made it, we don't care about the entire army
-			else if(pSettler->plot() == GetTargetPlot() && pSettler->canMove() && pSettler->canFound(pSettler->plot()))
+			else if (pSettler->plot() == GetTargetPlot() && pSettler->canMove() && pSettler->canFound(pSettler->plot()))
 			{
 				CvPlot* pCityPlot = pSettler->plot();
 				int iPlotValue = GC.getGame().GetSettlerSiteEvaluator()->PlotFoundValue(pCityPlot, &GET_PLAYER(m_eOwner), NO_YIELD, false);
 
 				pSettler->PushMission(CvTypes::getMISSION_FOUND());
 
-				if(GC.getLogging() && GC.getAILogging())
+				if (GC.getLogging() && GC.getAILogging())
 				{
 					CvArea* pArea = pCityPlot->area();
 					CvCity* pCity = pCityPlot->getPlotCity();
@@ -3211,9 +3572,9 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 
 			// If we're at our target but can no longer found a city, might be someone else beat us to this area
 			// So move back out, picking a new target
-			else if(pSettler->plot() == GetTargetPlot() && !pSettler->canFound(pSettler->plot()))
+			else if (pSettler->plot() == GetTargetPlot() && !pSettler->canFound(pSettler->plot()))
 			{
-				if(GC.getLogging() && GC.getAILogging())
+				if (GC.getLogging() && GC.getAILogging())
 				{
 					strMsg.Format("At target but can no longer settle here. Target was (X=%d Y=%d)", GetTargetPlot()->getX(), GetTargetPlot()->getY());
 					LogOperationSpecialMessage(strMsg);
@@ -3221,7 +3582,7 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 				RetargetCivilian(pSettler, pArmy);
 				pSettler->finishMoves();
 				iUnitID = pArmy->GetNextUnitID();
-				if(iUnitID != -1)
+				if (iUnitID != -1)
 				{
 					pEscort = GET_PLAYER(m_eOwner).getUnit(iUnitID);
 					pEscort->finishMoves();
@@ -3230,9 +3591,33 @@ bool CvAIOperationFoundCity::ArmyInPosition(CvArmyAI* pArmy)
 		}
 		break;
 
+#ifdef AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
+		// We've succeeded in a boldness reroll
+	case AI_OPERATION_STATE_RECRUITING_UNITS:
+		pNewTarget = FindBestTarget(pSettler, true);
+		if (pNewTarget)
+		{
+			m_bEscorted = false;
+
+			// Clear the list of units we need
+			m_viListOfUnitsWeStillNeedToBuild.clear();
+
+			// Change the muster point
+			pArmy->SetGoalPlot(pNewTarget);
+			SetMusterPlot(pSettler->plot());
+			pArmy->SetXY(GetMusterPlot()->getX(), GetMusterPlot()->getY());
+
+			// Send the settler directly to the target
+			pArmy->SetArmyAIState(ARMYAISTATE_MOVING_TO_DESTINATION);
+			m_eCurrentState = AI_OPERATION_STATE_MOVING_TO_TARGET;
+		}
+#endif // AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
+
 		// In all other cases use base class version
 	case AI_OPERATION_STATE_ABORTED:
+#ifndef AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
 	case AI_OPERATION_STATE_RECRUITING_UNITS:
+#endif // AUI_OPERATION_FOUND_CITY_SETTLER_REROLLS
 		return CvAIOperation::ArmyInPosition(pArmy);
 		break;
 	};
@@ -5627,6 +6012,10 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 
 	int iBlastRadius = GC.getNUKE_BLAST_RADIUS();
 
+#ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+	CvFeatureInfo* pkFalloutFeature = GC.getFeatureInfo(FEATURE_FALLOUT);
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+
 	// check all of our units to find the nukes
 	for(pLoopUnit = ownerPlayer.firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = ownerPlayer.nextUnit(&iUnitLoop))
 	{
@@ -5635,6 +6024,9 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 			int iUnitRange = pLoopUnit->GetRange();
 			// for all cities of this enemy
 			CvCity* pLoopCity;
+#ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+			iCityLoop = 0;
+#endif // #ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 			for(pLoopCity = enemyPlayer.firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = enemyPlayer.nextCity(&iCityLoop))
 			{
 				if(pLoopCity)
@@ -5647,11 +6039,28 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 
 						// check to see if there is anything good or bad in the radius that we should account for
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+						int iMaxDX, iDX;
+						CvPlot* pLoopPlot;
+						for (int iDY = -iBlastRadius; iDY <= iBlastRadius; iDY++)
+						{
+#ifdef AUI_FAST_COMP
+							iMaxDX = iBlastRadius - FASTMAX(0, iDY);
+							for (iDX = -iBlastRadius - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+							iMaxDX = iBlastRadius - MAX(0, iDY);
+							for (iDX = -iBlastRadius - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+							{
+								// No need for range check because loops are set up properly
+								pLoopPlot = plotXY(pCityPlot->getX(), pCityPlot->getY(), iDX, iDY);
+#else
 						for(int iDX = -iBlastRadius; iDX <= iBlastRadius; iDX++)
 						{
 							for(int iDY = -iBlastRadius; iDY <= iBlastRadius; iDY++)
 							{
 								CvPlot* pLoopPlot = plotXYWithRangeCheck(pCityPlot->getX(), pCityPlot->getY(), iDX, iDY, iBlastRadius);
+#endif // AUI_HEXSPACE_DX_LOOPS
 								if(pLoopPlot)
 								{
 									// who owns this plot?
@@ -5661,9 +6070,22 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 									if(ePlotOwner == m_eOwner)
 									{
 										iThisCityValue -= 1;
+#ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+										int iYieldChangeScore = 0;
+										for (int iI = 0; iI < NUM_YIELD_TYPES; iI++)
+										{
+											if (pLoopPlot->getYield((YieldTypes)iI) + pkFalloutFeature->getYieldChange(iI) != 0)
+											{
+												iYieldChangeScore -= MIN(pLoopPlot->getYield((YieldTypes)iI), -pkFalloutFeature->getYieldChange(iI));
+											}
+										}
+										iThisCityValue += iYieldChangeScore / 3;
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 										if(pLoopPlot->getImprovementType() != NO_IMPROVEMENT)
 										{
+#ifndef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 											if(!pLoopPlot->IsImprovementPillaged())
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 											{
 												iThisCityValue -= 5;
 												if(pLoopPlot->getResourceType(ePlotTeam) != NO_RESOURCE)  // we aren't nuking our own resources
@@ -5676,9 +6098,22 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 									else if(ePlotTeam != NO_TEAM && ourTeam.isAtWar(ePlotTeam))
 									{
 										iThisCityValue += 1;
+#ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+										int iYieldChangeScore = 0;
+										for (int iI = 0; iI < NUM_YIELD_TYPES; iI++)
+										{
+											if (pLoopPlot->getYield((YieldTypes)iI) + pkFalloutFeature->getYieldChange(iI) != 0)
+											{
+												iYieldChangeScore += MIN(pLoopPlot->getYield((YieldTypes)iI), -pkFalloutFeature->getYieldChange(iI));
+											}
+										}
+										iThisCityValue += iYieldChangeScore / 3;
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 										if(pLoopPlot->getImprovementType() != NO_IMPROVEMENT)
 										{
+#ifndef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 											if(!pLoopPlot->IsImprovementPillaged())
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 											{
 												iThisCityValue += 2;
 												if(pLoopPlot->getResourceType(ePlotTeam) != NO_RESOURCE)  // we like nuking our their resources
@@ -5729,7 +6164,11 @@ CvPlot* CvAIOperationNukeAttack::FindBestTarget()
 						// if this is the capital
 						if(pLoopCity->isCapital())
 						{
+#ifdef AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
+							iThisCityValue += 1;
+#else
 							iThisCityValue *= 2;
+#endif // AUI_OPERATION_TWEAKED_FIND_BEST_TARGET_NUKE
 						}
 
 						if(iThisCityValue > iBestCity)

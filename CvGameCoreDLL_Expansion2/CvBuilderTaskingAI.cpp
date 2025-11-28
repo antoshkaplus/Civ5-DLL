@@ -19,6 +19,11 @@
 // include after all other headers
 #include "LintFree.h"
 
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+#include "CvEconomicAI.h"
+#include "CvCitySpecializationAI.h"
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
+
 CvWeightedVector<BuilderDirective, 100, true> CvBuilderTaskingAI::m_aDirectives;
 FStaticVector<int, SAFE_ESTIMATE_NUM_EXTRA_PLOTS, true, c_eCiv5GameplayDLL, 0> CvBuilderTaskingAI::m_aiNonTerritoryPlots; // plots that we need to evaluate that are outside of our territory
 
@@ -325,6 +330,11 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 	int iRoadLength = 0;
 	int iPlotsNeeded = 0;
 	CvAStarNode* pNode = GC.GetBuildRouteFinder().GetLastNode();
+
+#ifdef AUI_WORKER_INCA_HILLS
+	bool bIncaBonusActive = (m_pPlayer->GetPlayerTraits()->IsNoHillsImprovementMaintenance() && !m_pPlayer->isHuman());
+#endif // AUI_WORKER_INCA_HILLS
+
 	while(pNode)
 	{
 		pPlot = GC.getMap().plotCheckInvalid(pNode->m_iX, pNode->m_iY);
@@ -340,6 +350,26 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 			continue;
 		}
 
+#ifdef AUI_WORKER_INCA_HILLS
+		if (!(bIncaBonusActive && pPlot->getTerrainType() == TERRAIN_HILL))
+		{
+			if (pPlot->getRouteType() == eRoute && !pPlot->IsRoutePillaged())
+			{
+				// if this is already a trade route or someone else built it, we can count is as free
+				if (pPlot->IsTradeRoute(m_pPlayer->GetID()) || pPlot->GetPlayerResponsibleForRoute() != m_pPlayer->GetID())
+				{
+					continue;
+				}
+				iRoadLength++;
+			}
+			else
+			{
+				iRoadLength++;
+				iPlotsNeeded++;
+			}
+		}
+#else
+
 		if(pPlot->getRouteType() == eRoute && !pPlot->IsRoutePillaged())
 		{
 			// if this is already a trade route or someone else built it, we can count is as free
@@ -354,7 +384,24 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 			iRoadLength++;
 			iPlotsNeeded++;
 		}
+#endif // AUI_WORKER_INCA_HILLS
 	}
+
+#ifdef AUI_WORKER_INCA_HILLS
+	int iFreeIncaRoadLength = 0;
+	if (bIncaBonusActive)
+	{
+		if (iRoadLength == 0)
+		{
+			iRoadLength = 1;
+			iFreeIncaRoadLength = 1;
+		}
+		if (iPlotsNeeded == 0)
+		{
+			iPlotsNeeded = 1;
+		}
+	}
+#endif // AUI_WORKER_INCA_HILLS
 
 	// This is very odd
 	if(iRoadLength <= 0 || iPlotsNeeded <= 0)
@@ -364,7 +411,11 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 
 
 	short sValue = -1;
+#ifdef AUI_WORKER_INCA_HILLS
+	int iProfit = iGoldForRoute - ((iRoadLength - iFreeIncaRoadLength) * iMaintenancePerTile);
+#else
 	int iProfit = iGoldForRoute - (iRoadLength * iMaintenancePerTile);
+#endif
 	if(bIndustrialRoute)
 	{
 		if(iProfit >= 0)
@@ -393,7 +444,11 @@ void CvBuilderTaskingAI::ConnectCitiesToCapital(CvCity* pPlayerCapital, CvCity* 
 		}
 
 		int iValue = (iGoldForRoute * 100) / (iRoadLength * (iMaintenancePerTile + 1));
+#ifdef AUI_WORKER_INCA_HILLS
+		iValue = (iValue * iRoadLength * (1 + iFreeIncaRoadLength * iMaintenancePerTile)) / iPlotsNeeded;
+#else
 		iValue = (iValue * iRoadLength) / iPlotsNeeded;
+#endif
 		sValue = min(iValue, MAX_SHORT);
 	}
 
@@ -775,6 +830,9 @@ bool CvBuilderTaskingAI::EvaluateBuilder(CvUnit* pUnit, BuilderDirective* paDire
 
 		//AddRepairDirectives(pUnit, pPlot, iMoveTurnsAway);
 		AddRouteDirectives(pUnit, pPlot, iMoveTurnsAway);
+#ifdef AUI_WORKER_ADD_IMPROVING_MINOR_PLOTS_DIRECTIVES
+		AddImprovingMinorPlotsDirectives(pUnit, pPlot, iMoveTurnsAway);
+#endif // AUI_WORKER_ADD_IMPROVING_MINOR_PLOTS_DIRECTIVES
 	}
 
 	m_aDirectives.StableSortItems();
@@ -876,6 +934,52 @@ void CvBuilderTaskingAI::AddImprovingResourcesDirectives(CvUnit* pUnit, CvPlot* 
 		return;
 	}
 
+#ifdef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+	// check to see if someone already has a conflicting mission here
+	if (pUnit->GetMissionAIPlot() != pPlot)
+	{
+		int iLoop;
+		for (CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoop); pLoopUnit; pLoopUnit = m_pPlayer->nextUnit(&iLoop))
+		{
+			CvPlot* pMissionPlot = pLoopUnit->GetMissionAIPlot();
+			if (!pMissionPlot)
+			{
+				continue;
+			}
+
+			MissionAITypes eGroupMissionAI = pLoopUnit->GetMissionAIType();
+			if (eGroupMissionAI != MISSIONAI_BUILD)
+			{
+				continue;
+			}
+
+			if (pPlot->getX() == pMissionPlot->getX() && pPlot->getY() == pMissionPlot->getY())
+			{
+				BuildTypes eOtherBuild = pLoopUnit->getBuildType();
+				CvBuildInfo* pkBuild = GC.getBuildInfo(eOtherBuild);
+				if (pkBuild != NULL)
+				{
+					ImprovementTypes eImprovement = (ImprovementTypes)pkBuild->getImprovement();
+					if (eImprovement != NO_IMPROVEMENT || (eOtherBuild == m_eRepairBuild && eExistingPlotImprovement != NO_IMPROVEMENT))
+					{
+						if (m_bLogging)
+						{
+							CvString strLog;
+							strLog.Format("x: %d y: %d, Somebody has a conflicting mission here.", pPlot->getX(), pPlot->getY());
+							LogInfo(strLog, m_pPlayer, true);
+						}
+						return;
+					}
+				}
+			}
+		}
+	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+	FeatureTypes eFeatureType = pPlot->getFeatureType();
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
+
 	// loop through the build types to find one that we can use
 	BuildTypes eBuild;
 	BuildTypes eOriginalBuild;
@@ -965,7 +1069,11 @@ void CvBuilderTaskingAI::AddImprovingResourcesDirectives(CvUnit* pUnit, CvPlot* 
 		iWeight = CorrectWeight(iWeight);
 
 		UpdateProjectedPlotYields(pPlot, eBuild);
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+		int iScore = ScorePlot(eFeatureType != NO_FEATURE && pkBuild->isFeatureRemove(eFeatureType) && pkBuild->getFeatureProduction(eFeatureType) > 0);
+#else
 		int iScore = ScorePlot();
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
 		if(iScore > 0)
 		{
 			iWeight *= iScore;
@@ -1040,8 +1148,14 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 		}
 	}
 
+#ifdef AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL
+	// celtic rule: if this is a forest tile next to a city, do not improve this tile with a normal improvement (unless we're an AI in at least industrial)
+	if (m_pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest() && eExistingImprovement == NO_IMPROVEMENT && 
+		((m_pPlayer->GetCurrentEra() < GC.getInfoTypeForString(AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL)) || m_pPlayer->isHuman()))
+#else
 	// celtic rule: if this is a forest tile next to a city, do not improve this tile with a normal improvement
 	if (m_pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest() && eExistingImprovement == NO_IMPROVEMENT)
+#endif // AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL
 	{
 		CvCity* pNextCity = pPlot->GetAdjacentCity();
 		if (pNextCity && pNextCity->getOwner() == m_pPlayer->GetID())
@@ -1053,11 +1167,55 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 		}
 	}
 
+#ifdef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+	// check to see if someone already has a conflicting mission here
+	if(pUnit->GetMissionAIPlot() != pPlot)
+	{
+		int iLoop;
+		for (CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoop); pLoopUnit; pLoopUnit = m_pPlayer->nextUnit(&iLoop))
+		{
+			CvPlot* pMissionPlot = pLoopUnit->GetMissionAIPlot();
+			if (!pMissionPlot)
+			{
+				continue;
+			}
+
+			MissionAITypes eGroupMissionAI = pLoopUnit->GetMissionAIType();
+			if (eGroupMissionAI != MISSIONAI_BUILD)
+			{
+				continue;
+			}
+
+			if (pPlot->getX() == pMissionPlot->getX() && pPlot->getY() == pMissionPlot->getY())
+			{
+				BuildTypes eOtherBuild = pLoopUnit->getBuildType();
+				CvBuildInfo* pkBuild = GC.getBuildInfo(eOtherBuild);
+				if (pkBuild != NULL)
+				{
+					ImprovementTypes eImprovement = (ImprovementTypes)pkBuild->getImprovement();
+					if (eImprovement != NO_IMPROVEMENT || (eOtherBuild == m_eRepairBuild && eExistingImprovement != NO_IMPROVEMENT))
+					{
+						if (m_bLogging)
+						{
+							CvString strLog;
+							strLog.Format("x: %d y: %d, Somebody has a conflicting mission here.", pPlot->getX(), pPlot->getY());
+							LogInfo(strLog, m_pPlayer, true);
+						}
+						return;
+					}
+				}
+			}
+		}
+	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+
 	CvCity* pCity = GetWorkingCity(pPlot);
+#ifndef AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
 	if(!pCity)
 	{
 		return;
 	}
+#endif // AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
 
 	// loop through the build types to find one that we can use
 	BuildTypes eBuild;
@@ -1081,11 +1239,19 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 
 		CvImprovementEntry* pImprovement = GC.getImprovementInfo(eImprovement);
 
+#ifdef AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
+		// If the improvement has no defensive effect, skip it
+		if(pImprovement->GetDefenseModifier() == 0 && !pCity)
+		{
+			continue;
+		}
+#else
 		// if this improvement has a defense modifier, ignore it for now
 		//if(pImprovement->GetDefenseModifier() > 0)
 		//{
 		//	continue;
 		//}
+#endif // AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
 
 		// for bonus resources, check to see if this is the improvement that connects it
 		if(eResource != NO_RESOURCE)
@@ -1165,7 +1331,14 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 					strTemp.Format("Weight,Marsh Remove,%s,,,,%i, %i", GC.getBuildInfo(eBuild)->GetType(), pPlot->getX(), pPlot->getY());
 					LogInfo(strTemp, m_pPlayer);
 				}
+#ifdef AUI_WORKER_DUTCH_MARSH_RESOURCES
+				if (pPlot->getResourceType(m_pPlayer->getTeam()) == NO_RESOURCE)
+				{
+					continue;
+				}
+#else
 				continue;
+#endif
 			}
 		}
 
@@ -1202,8 +1375,32 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 			}
 		}
 
+#ifdef AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
+		int iScore = 0;
+		if (pCity)
+		{
+			UpdateProjectedPlotYields(pPlot, eBuild);
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+			iScore = ScorePlot(bWillRemoveForestOrJungle && pkBuild->getFeatureProduction(eFeature) > 0);
+#else
+			iScore = ScorePlot();
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
+		}
+		if (!pCity || iScore > 0)
+		{
+			int iBaseDefenseBonus = (pPlot->isHills() || pPlot->isMountain() ? GC.getHILLS_EXTRA_DEFENSE() :
+				(eFeature != NO_FEATURE && !pkBuild->isFeatureRemove(eFeature) ? GC.getFeatureInfo(eFeature)->getDefenseModifier() :
+				GC.getTerrainInfo(pPlot->getTerrainType())->getDefenseModifier() + GC.getFLAT_LAND_EXTRA_DEFENSE()));
+			iScore += (pImprovement->GetDefenseModifier() + iBaseDefenseBonus) * pPlot->getStrategicValue(false) / (100 * GC.getCHOKEPOINT_STRATEGIC_VALUE());
+		}
+#else
 		UpdateProjectedPlotYields(pPlot, eBuild);
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+		int iScore = ScorePlot(bWillRemoveForestOrJungle && pkBuild->getFeatureProduction(eFeature) > 0);
+#else
 		int iScore = ScorePlot();
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
+#endif // AUI_WORKER_ADD_IMPROVING_PLOTS_DIRECTIVE_DEFENSIVES
 
 		// if we're going backward, bail out!
 		if(iScore <= 0)
@@ -1266,6 +1463,216 @@ void CvBuilderTaskingAI::AddImprovingPlotsDirectives(CvUnit* pUnit, CvPlot* pPlo
 	}
 }
 
+#ifdef AUI_WORKER_ADD_IMPROVING_MINOR_PLOTS_DIRECTIVES
+void CvBuilderTaskingAI::AddImprovingMinorPlotsDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMoveTurnsAway)
+{
+	ImprovementTypes eExistingImprovement = pPlot->getImprovementType();
+
+	// Do we have a special improvement here? (great person improvement, gifted improvement from major civ)
+	if (eExistingImprovement != NO_IMPROVEMENT && pPlot->HasSpecialImprovement() && !pPlot->IsImprovementPillaged())
+	{
+		return;
+	}
+
+	// check to see if a non-bonus resource is here. if so, bail out!
+	ResourceTypes eResource = pPlot->getResourceType(m_pPlayer->getTeam());
+	if (eResource != NO_RESOURCE)
+	{
+		if (GC.getResourceInfo(eResource)->getResourceUsage() != RESOURCEUSAGE_BONUS)
+		{
+			return;
+		}
+	}
+
+#ifdef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+	// check to see if someone already has a conflicting mission here
+	if (pUnit->GetMissionAIPlot() != pPlot)
+	{
+		int iLoop;
+		for (CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoop); pLoopUnit; pLoopUnit = m_pPlayer->nextUnit(&iLoop))
+		{
+			CvPlot* pMissionPlot = pLoopUnit->GetMissionAIPlot();
+			if (!pMissionPlot)
+			{
+				continue;
+			}
+
+			MissionAITypes eGroupMissionAI = pLoopUnit->GetMissionAIType();
+			if (eGroupMissionAI != MISSIONAI_BUILD)
+			{
+				continue;
+			}
+
+			if (pPlot->getX() == pMissionPlot->getX() && pPlot->getY() == pMissionPlot->getY())
+			{
+				BuildTypes eOtherBuild = pLoopUnit->getBuildType();
+				CvBuildInfo* pkBuild = GC.getBuildInfo(eOtherBuild);
+				if (pkBuild != NULL)
+				{
+					ImprovementTypes eImprovement = (ImprovementTypes)pkBuild->getImprovement();
+					if (eImprovement != NO_IMPROVEMENT || (eOtherBuild == m_eRepairBuild && eExistingImprovement != NO_IMPROVEMENT))
+					{
+						if (m_bLogging)
+						{
+							CvString strLog;
+							strLog.Format("x: %d y: %d, Somebody has a conflicting mission here.", pPlot->getX(), pPlot->getY());
+							LogInfo(strLog, m_pPlayer, true);
+						}
+						return;
+					}
+				}
+			}
+		}
+	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+
+	// loop through the build types to find one that we can use
+	BuildTypes eBuild;
+	BuildTypes eOriginalBuildType;
+	int iBuildIndex;
+	for (iBuildIndex = 0; iBuildIndex < GC.getNumBuildInfos(); iBuildIndex++)
+	{
+		eBuild = (BuildTypes)iBuildIndex;
+		eOriginalBuildType = eBuild;
+		CvBuildInfo* pkBuild = GC.getBuildInfo(eBuild);
+		if (pkBuild == NULL)
+		{
+			continue;
+		}
+
+		ImprovementTypes eImprovement = (ImprovementTypes)pkBuild->getImprovement();
+		if (eImprovement == NO_IMPROVEMENT)
+		{
+			continue;
+		}
+
+		CvImprovementEntry* pImprovement = GC.getImprovementInfo(eImprovement);
+
+		if (eImprovement == pPlot->getImprovementType())
+		{
+			if (pPlot->IsImprovementPillaged())
+			{
+				eBuild = m_eRepairBuild;
+			}
+			else
+			{
+				if (m_bLogging){
+					CvString strTemp;
+					strTemp.Format("Weight,eImprovement == pPlot->getImprovementType(),%s,%i,,,%i, %i", GC.getBuildInfo(eBuild)->GetType(), eImprovement, pPlot->getX(), pPlot->getY());
+					LogInfo(strTemp, m_pPlayer);
+				}
+				continue;
+			}
+		}
+
+		// Only check to make sure our unit can build this after possibly switching this to a repair build in the block of code above
+		if (!pUnit->canBuild(pPlot, eBuild))
+		{
+			if (m_bLogging){
+				CvString strTemp;
+				strTemp.Format("Weight,!pUnit->canBuild(),%s,,,,%i, %i", GC.getBuildInfo(eBuild)->GetType(), pPlot->getX(), pPlot->getY());
+				LogInfo(strTemp, m_pPlayer);
+			}
+			continue;
+		}
+
+		FeatureTypes eFeature = pPlot->getFeatureType();
+		if (GET_PLAYER(pUnit->getOwner()).isOption(PLAYEROPTION_LEAVE_FORESTS))
+		{
+			if (eFeature != NO_FEATURE)
+			{
+				if (pkBuild->isFeatureRemove(eFeature))
+				{
+					if (m_bLogging){
+						CvString strTemp;
+						strTemp.Format("Weight,Keep Forests,%s,,,,%i, %i", GC.getBuildInfo(eBuild)->GetType(), pPlot->getX(), pPlot->getY());
+						LogInfo(strTemp, m_pPlayer);
+					}
+					continue;
+				}
+			}
+		}
+
+		int iExtraWeight = 0;
+		int iScore = 0;
+		if (pImprovement->GetLuxuryCopiesSiphonedFromMinor() > 0)
+		{
+			if (m_pPlayer->getSiphonLuxuryCount(pPlot->getOwner()) <= 0)
+			{
+				for (int iI = 0; iI < GC.getNumResourceInfos(); iI++)
+				{
+					int iResouceCount = GET_PLAYER(pPlot->getOwner()).getResourceInOwnedPlots((ResourceTypes)iI);
+					if (iResouceCount > 0)
+					{
+						CvResourceInfo* pkResource = GC.getResourceInfo(eResource);
+						if (pkResource && pkResource->getResourceUsage() == RESOURCEUSAGE_LUXURY)
+						{
+							iExtraWeight += GetResourceWeight((ResourceTypes)iI, eImprovement, iResouceCount);
+							iScore += iMoveTurnsAway;
+						}
+					}
+				}
+				int iBaseDefenseBonus = (pPlot->isHills() || pPlot->isMountain() ? GC.getHILLS_EXTRA_DEFENSE() :
+					(eFeature != NO_FEATURE && !pkBuild->isFeatureRemove(eFeature) ? GC.getFeatureInfo(eFeature)->getDefenseModifier() :
+					GC.getTerrainInfo(pPlot->getTerrainType())->getDefenseModifier() + GC.getFLAT_LAND_EXTRA_DEFENSE()));
+				iScore += (pImprovement->GetDefenseModifier() + iBaseDefenseBonus) * pPlot->getStrategicValue(false) / (100 * GC.getCHOKEPOINT_STRATEGIC_VALUE());
+			}
+		}
+
+// Add other improvements that are advantageous when built on other players' territory here
+
+		// if we're going backward, bail out!
+		if (iScore <= 0)
+		{
+			continue;
+		}
+
+		BuilderDirective::BuilderDirectiveType eDirectiveType = BuilderDirective::BUILD_IMPROVEMENT;
+		int iWeight = GC.getBUILDER_TASKING_BASELINE_BUILD_IMPROVEMENTS();
+		if (eBuild == m_eRepairBuild)
+		{
+			eDirectiveType = BuilderDirective::REPAIR;
+			iWeight = GC.getBUILDER_TASKING_BASELINE_REPAIR();
+		}
+
+		iWeight = GetBuildCostWeight(iWeight, pPlot, eBuild);
+		int iBuildTimeWeight = GetBuildTimeWeight(pUnit, pPlot, eBuild, DoesBuildHelpRush(pUnit, pPlot, eBuild), iMoveTurnsAway);
+		iWeight += iBuildTimeWeight;
+		iWeight = CorrectWeight(iWeight);
+
+		if (iExtraWeight > 0)
+		{
+			iWeight += iExtraWeight;
+			iWeight = CorrectWeight(iWeight);
+		}
+
+		if (iScore > 0)
+		{
+			iWeight *= iScore;
+			iWeight = CorrectWeight(iWeight);
+		}
+
+		BuilderDirective directive;
+
+		directive.m_eDirective = eDirectiveType;
+		directive.m_eBuild = eBuild;
+		directive.m_eResource = NO_RESOURCE;
+		directive.m_sX = pPlot->getX();
+		directive.m_sY = pPlot->getY();
+		directive.m_sMoveTurnsAway = iMoveTurnsAway;
+
+		if (m_bLogging)
+		{
+			CvString strTemp;
+			strTemp.Format("Weight,Directive Score Added,%s,,,,%i, %i, %i, %d", GC.getBuildInfo(eBuild)->GetType(), directive.m_sX, directive.m_sY, directive.m_sMoveTurnsAway, iWeight);
+			LogInfo(strTemp, m_pPlayer);
+		}
+
+		m_aDirectives.push_back(directive, iWeight);
+	}
+}
+#endif // AUI_WORKER_ADD_IMPROVING_MINOR_PLOTS_DIRECTIVES
+
 /// Adds a directive if the unit can construct a road in the plot
 void CvBuilderTaskingAI::AddRouteDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMoveTurnsAway)
 {
@@ -1284,10 +1691,60 @@ void CvBuilderTaskingAI::AddRouteDirectives(CvUnit* pUnit, CvPlot* pPlot, int iM
 
 	// the plot was not flagged this turn, so ignore
 	bool bShouldRoadThisTile = (pPlot->GetBuilderAIScratchPadTurn() == GC.getGame().getGameTurn()) && (pPlot->GetBuilderAIScratchPadPlayer() == pUnit->getOwner());
+#ifdef AUI_WORKER_INCA_HILLS
+	bool bIncaBonusActive = (m_pPlayer->GetPlayerTraits()->IsNoHillsImprovementMaintenance() && !m_pPlayer->isHuman() && pPlot->getTerrainType() == TERRAIN_HILL);
+	if(!bShouldRoadThisTile && !bIncaBonusActive)
+	{
+		return;
+	}
+#else
 	if(!bShouldRoadThisTile)
 	{
 		return;
 	}
+#endif
+
+#ifdef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+	// check to see if someone already has a conflicting mission here
+	if (pUnit->GetMissionAIPlot() != pPlot)
+	{
+		int iLoop;
+		for (CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoop); pLoopUnit; pLoopUnit = m_pPlayer->nextUnit(&iLoop))
+		{
+			CvPlot* pMissionPlot = pLoopUnit->GetMissionAIPlot();
+			if (!pMissionPlot)
+			{
+				continue;
+			}
+
+			MissionAITypes eGroupMissionAI = pLoopUnit->GetMissionAIType();
+			if (eGroupMissionAI != MISSIONAI_BUILD)
+			{
+				continue;
+			}
+
+			if (pPlot->getX() == pMissionPlot->getX() && pPlot->getY() == pMissionPlot->getY())
+			{
+				BuildTypes eOtherBuild = pLoopUnit->getBuildType();
+				CvBuildInfo* pkBuild = GC.getBuildInfo(eOtherBuild);
+				if (pkBuild != NULL)
+				{
+					RouteTypes eOtherRoute = (RouteTypes)pkBuild->getRoute();
+					if (eOtherRoute != NO_ROUTE || (eOtherBuild == m_eRepairBuild && pPlot->IsRoutePillaged()))
+					{
+						if (m_bLogging)
+						{
+							CvString strLog;
+							strLog.Format("x: %d y: %d, Somebody has a conflicting mission here.", pPlot->getX(), pPlot->getY());
+							LogInfo(strLog, m_pPlayer, true);
+						}
+						return;
+					}
+				}
+			}
+		}
+	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
 
 	// find the route build
 	BuildTypes eRouteBuild = NO_BUILD;
@@ -1342,11 +1799,25 @@ void CvBuilderTaskingAI::AddRouteDirectives(CvUnit* pUnit, CvPlot* pPlot, int iM
 		eDirectiveType = BuilderDirective::REPAIR;
 	}
 
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+#ifdef AUI_WORKER_LOGARITHMIC_FLAVOR
+	iWeight *= int(GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION() * log((double)MAX(1, GC.getDEFAULT_FLAVOR_VALUE())) + 0.5);
+#else
+	iWeight *= GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION() * MAX(1, GC.getDEFAULT_FLAVOR_VALUE());
+#endif // AUI_WORKER_LOGARITHMIC_FLAVOR
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
 	// int iTurnsAway = FindTurnsAway(pUnit, pPlot);
 	iWeight = iWeight / (iMoveTurnsAway/*iTurnsAway*/ + 1);
 	iWeight = GetBuildCostWeight(iWeight, pPlot, eRouteBuild);
 	iWeight += GetBuildTimeWeight(pUnit, pPlot, eRouteBuild, false, iMoveTurnsAway);
+#ifdef AUI_WORKER_INCA_HILLS
+	if (!(bIncaBonusActive && pPlot->GetBuilderAIScratchPadValue() <= 0))
+	{
+		iWeight *= pPlot->GetBuilderAIScratchPadValue();
+	}
+#else
 	iWeight *= pPlot->GetBuilderAIScratchPadValue();
+#endif
 	iWeight = CorrectWeight(iWeight);
 
 	BuilderDirective directive;
@@ -1411,8 +1882,14 @@ void CvBuilderTaskingAI::AddChopDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMo
 		return;
 	}
 
+#ifdef AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL
+	// celtic rule: if this is a forest tile next to a city, do not chop the trees (unless we're an AI in at least industrial)
+	if (m_pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest() &&
+		((m_pPlayer->GetCurrentEra() < GC.getInfoTypeForString(AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL)) || m_pPlayer->isHuman()))
+#else
 	// celtic rule: if this is a forest tile next to a city, do not chop the trees
 	if (m_pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest())
+#endif // AUI_WORKER_CELT_FOREST_IMPROVE_INDUSTRIAL
 	{
 		CvCity* pAdjacentCity = pPlot->GetAdjacentCity();
 		if (pAdjacentCity && pAdjacentCity->getOwner() == m_pPlayer->GetID())
@@ -1423,6 +1900,44 @@ void CvBuilderTaskingAI::AddChopDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMo
 			}
 		}
 	}
+
+#ifdef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
+	// check to see if someone already has a conflicting mission here
+	if (pUnit->GetMissionAIPlot() != pPlot)
+	{
+		int iLoop;
+		for (CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoop); pLoopUnit; pLoopUnit = m_pPlayer->nextUnit(&iLoop))
+		{
+			CvPlot* pMissionPlot = pLoopUnit->GetMissionAIPlot();
+			if (!pMissionPlot)
+			{
+				continue;
+			}
+
+			MissionAITypes eGroupMissionAI = pLoopUnit->GetMissionAIType();
+			if (eGroupMissionAI != MISSIONAI_BUILD)
+			{
+				continue;
+			}
+
+			if (pPlot->getX() == pMissionPlot->getX() && pPlot->getY() == pMissionPlot->getY())
+			{
+				BuildTypes eOtherBuild = pLoopUnit->getBuildType();
+				CvBuildInfo* pkBuild = GC.getBuildInfo(eOtherBuild);
+				if (pkBuild != NULL && pkBuild->getImprovement() == NO_IMPROVEMENT && pkBuild->isFeatureRemove(eFeature) && pkBuild->getFeatureProduction(eFeature) > 0)
+				{
+					if (m_bLogging)
+					{
+						CvString strLog;
+						strLog.Format("x: %d y: %d, Somebody has a conflicting mission here.", pPlot->getX(), pPlot->getY());
+						LogInfo(strLog, m_pPlayer, true);
+					}
+					return;
+				}
+			}
+		}
+	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
 
 	BuildTypes eChopBuild = NO_BUILD;
 	for(int iBuildIndex = 0; iBuildIndex < GC.getNumBuildInfos(); iBuildIndex++)
@@ -1472,10 +1987,50 @@ void CvBuilderTaskingAI::AddChopDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMo
 			continue;
 		}
 
-		for(int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes(); iFlavorLoop++)
+		for (int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes(); iFlavorLoop++)
 		{
-			switch(ui)
+			switch (ui)
 			{
+#ifdef AUI_WORKER_LOGARITHMIC_FLAVOR
+			case YIELD_FOOD:
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_GROWTH")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_FOOD() + 0.5);
+				}
+				break;
+			case YIELD_PRODUCTION:
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_PRODUCTION")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION() + 0.5);
+				}
+				break;
+			case YIELD_GOLD:
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_GOLD")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_GOLD() + 0.5);
+				}
+				break;
+			case YIELD_SCIENCE:
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_SCIENCE")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE() + 0.5);
+				}
+				break;
+			case YIELD_CULTURE:
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_CULTURE")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE() + 0.5);
+				}
+				break;
+			case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_RELIGION")
+				{
+					iYieldDifferenceWeight += int(iDeltaYield * log((double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop))) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE() + 0.5);
+				}
+#endif // AUI_WORKER_EVALUATE_FAITH
+				break;
+#else
 			case YIELD_FOOD:
 				if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_GROWTH")
 				{
@@ -1507,11 +2062,19 @@ void CvBuilderTaskingAI::AddChopDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMo
 				}
 				break;
 			case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+				if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_RELIGION")
+				{
+					iYieldDifferenceWeight += iDeltaYield * pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+				}
+#else
 				//if (GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_SCIENCE")
 				//{
 				//	iYieldDifferenceWeight += iDeltaYield * pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)iFlavorLoop) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE();
 				//}
+#endif // AUI_WORKER_EVALUATE_FAITH
 				break;
+#endif // AUI_WORKER_LOGARITHMIC_FLAVOR
 			}
 		}
 	}
@@ -1532,11 +2095,13 @@ void CvBuilderTaskingAI::AddChopDirectives(CvUnit* pUnit, CvPlot* pPlot, int iMo
 	{
 		iWeight = iWeight / 4;
 	}
+#ifndef AUI_WORKER_NO_CHOP_BIAS
 	// this doesn't actually help them, but adds some historical flavor
 	if (m_pPlayer->GetPlayerTraits()->IsEmbarkedAllWater() && (eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE))
 	{
 		iWeight = iWeight * 2;
 	}
+#endif // AUI_WORKER_NO_CHOP_BIAS
 
 	iWeight = CorrectWeight(iWeight);
 
@@ -1659,9 +2224,18 @@ void CvBuilderTaskingAI::AddScrubFalloutDirectives(CvUnit* pUnit, CvPlot* pPlot,
 		int iWeight = GC.getBUILDER_TASKING_BASELINE_SCRUB_FALLOUT();
 		//int iTurnsAway = FindTurnsAway(pUnit, pPlot);
 		iWeight = iWeight / (iMoveTurnsAway/*iTurnsAway*/ + 1);
+
+		// For scrubbing fallout, build times and build costs should be ignored because... well, it's fallout
+#ifdef AUI_WORKER_FIX_FALLOUT
+		// Max values returned from BuildCostWeight and BuildTimeWeight
+		iWeight *= 100;
+		iWeight += 10000;
+#else
 		iWeight = GetBuildCostWeight(iWeight, pPlot, m_eFalloutRemove);
 		int iBuildTimeWeight = GetBuildTimeWeight(pUnit, pPlot, m_eFalloutRemove, false, iMoveTurnsAway);
 		iWeight += iBuildTimeWeight;
+#endif // AUI_WORKER_FIX_FALLOUT
+
 
 		BuilderDirective directive;
 		directive.m_eDirective = BuilderDirective::CHOP;
@@ -1679,7 +2253,12 @@ void CvBuilderTaskingAI::AddScrubFalloutDirectives(CvUnit* pUnit, CvPlot* pPlot,
 bool CvBuilderTaskingAI::ShouldBuilderConsiderPlot(CvUnit* pUnit, CvPlot* pPlot)
 {
 	// if plot is impassable, bail!
+#ifdef AUI_WORKER_FIX_SHOULD_CONSIDER_PLOT_FLYING_WORKER_DISREGARDS_PEAKS
+	if (!pUnit->canMoveAllTerrain() && ((pPlot->isImpassable() && !pUnit->canMoveImpassable()) ||
+		(pPlot->isMountain() && !pUnit->IsHoveringUnit() && !m_pPlayer->GetPlayerTraits()->IsAbleToCrossMountains())))
+#else
 	if(pPlot->isImpassable() || pPlot->isMountain())
+#endif //AUI_WORKER_FIX_SHOULD_CONSIDER_PLOT_FLYING_WORKER_DISREGARDS_PEAKS
 	{
 		if(m_bLogging)
 		{
@@ -1720,6 +2299,26 @@ bool CvBuilderTaskingAI::ShouldBuilderConsiderPlot(CvUnit* pUnit, CvPlot* pPlot)
 	// we should include here the ability for work boats to cross to other areas with cities
 	if(pPlot->area() != pUnit->area())
 	{
+#ifdef AUI_WORKER_FIX_SHOULD_CONSIDER_PLOT_WORK_BOATS_CONSIDER_ALL_SEA_PLOTS
+		if (pUnit->getDomainType() != DOMAIN_SEA && !pUnit->CanEverEmbark())
+		{
+			if (m_bLogging)
+			{
+				CvString strLog;
+				strLog.Format("unitx: %d unity: %d, plotx: %d ploty: %d, plot area: %d, unit area: %d,,Plot areas don't match and can't embark", pUnit->getX(), pUnit->getY(), pPlot->getX(), pPlot->getY(), pPlot->area(), pUnit->area());
+				if (pPlot->isWater() == pUnit->plot()->isWater())
+				{
+					strLog += ",This is weird";
+				}
+				else
+				{
+					strLog += ",This is normal";
+				}
+				LogInfo(strLog, m_pPlayer);
+			}
+			return false;
+		}
+#else
 		bool bCanCrossToNewArea = false;
 
 		if(pUnit->getDomainType() == DOMAIN_SEA)
@@ -1755,8 +2354,10 @@ bool CvBuilderTaskingAI::ShouldBuilderConsiderPlot(CvUnit* pUnit, CvPlot* pPlot)
 			}
 			return false;
 		}
+#endif // AUI_WORKER_FIX_SHOULD_CONSIDER_PLOT_WORK_BOATS_CONSIDER_ALL_SEA_PLOTS
 	}
 
+#ifndef AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
 	// check to see if someone already has a mission here
 	if(pUnit->GetMissionAIPlot() != pPlot)
 	{
@@ -1772,8 +2373,14 @@ bool CvBuilderTaskingAI::ShouldBuilderConsiderPlot(CvUnit* pUnit, CvPlot* pPlot)
 			return false;
 		}
 	}
+#endif // AUI_WORKER_FIX_SHOULD_BUILDER_CONSIDER_PLOT_EXISTING_BUILD_MISSIONS_SHIFT
 
+#ifdef AUI_WORKER_SHOULD_BUILDER_CONSIDER_PLOT_MAXIMUM_DANGER_BASED_ON_UNIT_STRENGTH
+	if ((!pUnit->IsCombatUnit() && m_pPlayer->GetPlotDanger(*pPlot) > 0) || 
+		m_pPlayer->GetPlotDanger(*pPlot) > pUnit->GetBaseCombatStrengthConsideringDamage() * AUI_WORKER_SHOULD_BUILDER_CONSIDER_PLOT_MAXIMUM_DANGER_BASED_ON_UNIT_STRENGTH)
+#else
 	if(m_pPlayer->GetPlotDanger(*pPlot) > 0)
+#endif // AUI_WORKER_SHOULD_BUILDER_CONSIDER_PLOT_MAXIMUM_DANGER_BASED_ON_UNIT_STRENGTH
 	{
 		if(m_bLogging)
 		{
@@ -1810,7 +2417,11 @@ int CvBuilderTaskingAI::FindTurnsAway(CvUnit* pUnit, CvPlot* pPlot)
 		return -1;
 	}
 
+#ifdef AUI_WORKER_FIND_TURNS_AWAY_USES_PATHFINDER
+	int iPlotDistance = TurnsToReachTarget(pUnit, pPlot, AUI_WORKER_FIND_TURNS_AWAY_USES_PATHFINDER /*bReusePaths*/, AUI_WORKER_FIND_TURNS_AWAY_USES_PATHFINDER /*bIgnoreUnits*/);
+#else
 	int iPlotDistance = plotDistance(pUnit->getX(), pUnit->getY(), pPlot->getX(), pPlot->getY());
+#endif // AUI_WORKER_FIND_TURNS_AWAY_USES_PATHFINDER
 #if 1
 	// Always return the raw distance
 	return iPlotDistance;
@@ -1921,6 +2532,9 @@ int CvBuilderTaskingAI::GetResourceWeight(ResourceTypes eResource, ImprovementTy
 	if(pkResource->getResourceUsage() == RESOURCEUSAGE_LUXURY)
 	{
 		int iModifier = GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_LUXURY_RESOURCE() * pkResource->getHappiness();
+#ifdef AUI_WORKER_GET_RESOURCE_WEIGHT_CONSIDER_EXTRAS_FOR_HAPPINESS_FROM_RESOURCE
+		iModifier += GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_LUXURY_RESOURCE() * m_pPlayer->GetExtraHappinessPerLuxury();
+#endif // AUI_WORKER_GET_RESOURCE_WEIGHT_CONSIDER_EXTRAS_FOR_HAPPINESS_FROM_RESOURCE
 
 		//if (m_pPlayer->IsEmpireUnhappy() || m_pPlayer->GetExcessHappiness() <= 2)
 		//{
@@ -1928,6 +2542,17 @@ int CvBuilderTaskingAI::GetResourceWeight(ResourceTypes eResource, ImprovementTy
 		if(m_pPlayer->getNumResourceAvailable(eResource) == 0)
 		{
 			// full bonus
+#ifdef AUI_WORKER_GET_RESOURCE_WEIGHT_CONSIDER_EXTRAS_FOR_HAPPINESS_FROM_RESOURCE
+			if (m_pPlayer->GetPlayerTraits()->GetLuxuryHappinessRetention() > 0)
+				iModifier = iModifier * (m_pPlayer->GetPlayerTraits()->GetLuxuryHappinessRetention() + pkResource->getHappiness()) / pkResource->getHappiness();
+			iModifier += GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_LUXURY_RESOURCE() * GC.getHAPPINESS_PER_EXTRA_LUXURY();
+#endif // AUI_WORKER_GET_RESOURCE_WEIGHT_CONSIDER_EXTRAS_FOR_HAPPINESS_FROM_RESOURCE
+#ifdef AUI_WORKER_GET_RESOURCE_WEIGHT_INCREASE_UNOWNED_LUXURY_WEIGHT
+			if (m_pPlayer->GetExcessHappiness() < -GC.getVERY_UNHAPPY_THRESHOLD())
+			{
+				iModifier = int(iModifier * pow(AUI_WORKER_GET_RESOURCE_WEIGHT_INCREASE_UNOWNED_LUXURY_WEIGHT, 1.0 - (double)m_pPlayer->GetExcessHappiness() / -(double)GC.getVERY_UNHAPPY_THRESHOLD()) + 0.5);
+			}
+#endif // AUI_WORKER_GET_RESOURCE_WEIGHT_INCREASE_UNOWNED_LUXURY_WEIGHT
 		}
 		else
 		{
@@ -1955,7 +2580,11 @@ int CvBuilderTaskingAI::GetResourceWeight(ResourceTypes eResource, ImprovementTy
 				else
 				{
 					// if we don't have any of it
+#ifdef AUI_WORKER_TWEAKED_DONT_HAVE_MULTIPLIER
+					iMultiplyingAmount *= AUI_WORKER_TWEAKED_DONT_HAVE_MULTIPLIER;
+#else
 					iMultiplyingAmount *= 4;
+#endif // AUI_WORKER_TWEAKED_DONT_HAVE_MULTIPLIER
 				}
 			}
 
@@ -2135,7 +2764,11 @@ bool CvBuilderTaskingAI::DoesBuildHelpRush(CvUnit* pUnit, CvPlot* pPlot, BuildTy
 	return true;
 }
 
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+int CvBuilderTaskingAI::ScorePlot(bool bWillChop)
+#else
 int CvBuilderTaskingAI::ScorePlot()
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
 {
 	if(!m_pTargetPlot)
 	{
@@ -2143,7 +2776,11 @@ int CvBuilderTaskingAI::ScorePlot()
 	}
 
 	CvCity* pCity = m_pTargetPlot->getWorkingCity();
+#ifdef AUI_WORKER_SCORE_PLOT_NO_SCORE_FROM_RAZE
+	if(!pCity || pCity->IsRazing())
+#else
 	if(!pCity)
+#endif // AUI_WORKER_SCORE_PLOT_NO_SCORE_FROM_RAZE
 	{
 		return -1;
 	}
@@ -2157,18 +2794,184 @@ int CvBuilderTaskingAI::ScorePlot()
 	int iScore = 0;
 	bool bAnyNegativeMultiplier = false;
 	YieldTypes eFocusYield = pCityStrategy->GetFocusYield();
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+	CvFlavorManager* pFlavorManager = m_pPlayer->GetFlavorManager();
+	double dFoodFlavor, dProductionFlavor, dGoldFlavor, dScienceFlavor, dCultureFlavor, dFaithFlavor;
+	if (!pCity->GetPlayer()->isHuman())
+	{
+		dFoodFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_GROWTH")));
+		dProductionFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_PRODUCTION")));
+		dGoldFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_GOLD")));
+		dScienceFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_SCIENCE")));
+		dCultureFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_CULTURE")));
+		dFaithFlavor = (double)MAX(1, pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RELIGION")));
+		// Scalers
+		if (pCity->GetPlayer()->GetEconomicAI()->IsUsingStrategy((EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_LOSING_MONEY")))
+		{
+			dGoldFlavor *= M_SQRT2;
+		}
+		if (pCity->GetPlayer()->GetTreasury()->GetGold() < 1)
+		{
+			dGoldFlavor *= M_SQRT2;
+		}
+		if (pCity->getYieldRate(YIELD_FOOD, false) - pCity->foodConsumption() <= 0)
+		{
+			dFoodFlavor *= M_SQRT2;
+		}
+		else
+		{
+			CityAIFocusTypes eFocus = pCity->GetCityCitizens()->GetFocusType();
+			// If we have a non-default and non-food focus, only worry about getting to 0 food
+			if (eFocus != NO_CITY_AI_FOCUS_TYPE && eFocus != CITY_AI_FOCUS_TYPE_FOOD && eFocus != CITY_AI_FOCUS_TYPE_PROD_GROWTH && eFocus != CITY_AI_FOCUS_TYPE_GOLD_GROWTH)
+			{
+				if (pCity->getYieldRate(YIELD_FOOD, true) > pCity->foodConsumption())
+				{
+					dFoodFlavor /= M_SQRT2;
+				}
+			}
+		}
+		if (pCity->GetPlayer()->GetExcessHappiness() <= 0 && !pCity->IsIgnoreCityForHappiness())
+		{
+			dFoodFlavor /= pow(2.0, 1.0 - (double)pCity->GetPlayer()->GetExcessHappiness() / 10.0);
+		}
+	}
+	else
+	{
+		dFoodFlavor = dProductionFlavor = dGoldFlavor = dScienceFlavor = dCultureFlavor = dFaithFlavor = (double)MAX(1, GC.getDEFAULT_FLAVOR_VALUE());
+	}
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
 	for(uint ui = 0; ui < NUM_YIELD_TYPES; ui++)
 	{
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+		double dYieldValue = AUI_WORKER_SCORE_PLOT_FLAVORS;
+		switch (ui)
+		{
+#ifdef AUI_WORKER_LOGARITHMIC_FLAVOR
+		case YIELD_FOOD:
+			dYieldValue *= log(dFoodFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_FOOD();
+			break;
+		case YIELD_PRODUCTION:
+			dYieldValue *= log(dProductionFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION();
+			break;
+		case YIELD_GOLD:
+			dYieldValue *= log(dGoldFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_GOLD();
+			break;
+		case YIELD_SCIENCE:
+			dYieldValue *= log(dScienceFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE();
+			break;
+		case YIELD_CULTURE:
+			dYieldValue *= log(dCultureFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+			break;
+		case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+			dYieldValue *= log(dCultureFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+#endif // AUI_WORKER_EVALUATE_FAITH
+			break;
+#else
+		case YIELD_FOOD:
+			dYieldValue = dFoodFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_FOOD();
+			break;
+		case YIELD_PRODUCTION:
+			dYieldValue = dProductionFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION();
+			break;
+		case YIELD_GOLD:
+			dYieldValue = dGoldFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_GOLD();
+			break;
+		case YIELD_SCIENCE:
+			dYieldValue = dScienceFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE();
+			break;
+		case YIELD_CULTURE:
+			dYieldValue = dCultureFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+			break;
+		case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+			dYieldValue = dFaithFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+#endif // AUI_WORKER_EVALUATE_FAITH
+			break;
+#endif // AUI_WORKER_LOGARITHMIC_FLAVOR
+		}
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
+
 		int iMultiplier = pCityStrategy->GetYieldDeltaTimes100((YieldTypes)ui);
 		int iAbsMultiplier = abs(iMultiplier);
 		int iYieldDelta = m_aiProjectedPlotYields[ui] - m_aiCurrentPlotYields[ui];
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+		double dFlatBonus = 0;
+		if (bWillChop && ui == YIELD_PRODUCTION && iYieldDelta >= 0)
+		{
+			dFlatBonus = AUI_WORKER_SCORE_PLOT_CHOP;
+		}
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
 
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
 		// the multiplier being lower than zero means that we need more of this resource
 		if(iMultiplier < 0)
 		{
 			bAnyNegativeMultiplier = true;
 			if(iYieldDelta > 0)  // this would be an improvement to the yield
 			{
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+				iScore += int((m_aiProjectedPlotYields[ui] + dFlatBonus) * iAbsMultiplier * dYieldValue + 0.5);
+			}
+			else if(iYieldDelta < 0)  // the yield would go down
+			{
+				iScore += int((iYieldDelta + dFlatBonus) * iAbsMultiplier * dYieldValue - 0.5);
+			}
+		}
+		else
+		{
+			if(iYieldDelta >= 0)
+			{
+				iScore += int((m_aiProjectedPlotYields[ui] + dFlatBonus) * dYieldValue + 0.5); // provide a nominal score to plots that improve anything
+			}
+			else if(iYieldDelta < 0)
+			{
+				iScore += int((iYieldDelta + dFlatBonus) * iAbsMultiplier * dYieldValue - 0.5);
+#else
+				iScore += int(m_aiProjectedPlotYields[ui] * iAbsMultiplier * dYieldValue + 0.5);
+			}
+			else if(iYieldDelta < 0)  // the yield would go down
+			{
+				iScore += int(iYieldDelta * iAbsMultiplier * dYieldValue - 0.5);
+			}
+		}
+		else
+		{
+			if(iYieldDelta >= 0)
+			{
+				iScore += int(m_aiProjectedPlotYields[ui] * dYieldValue + 0.5); // provide a nominal score to plots that improve anything
+			}
+			else if(iYieldDelta < 0)
+			{
+				iScore += int(iYieldDelta * iAbsMultiplier * dYieldValue - 0.5);
+#endif AUI_WORKER_SCORE_PLOT_CHOP
+			}
+		}
+#else
+		// the multiplier being lower than zero means that we need more of this resource
+		if(iMultiplier < 0)
+		{
+			bAnyNegativeMultiplier = true;
+			if(iYieldDelta > 0)  // this would be an improvement to the yield
+			{
+#ifdef AUI_WORKER_SCORE_PLOT_CHOP
+				iScore += int((m_aiProjectedPlotYields[ui] + dFlatBonus) * iAbsMultiplier + 0.5);
+			}
+			else if(iYieldDelta < 0)  // the yield would go down
+			{
+				iScore += int((iYieldDelta + dFlatBonus) * iAbsMultiplier - 0.5);
+			}
+		}
+		else
+		{
+			if(iYieldDelta >= 0)
+			{
+				iScore += int(m_aiProjectedPlotYields[ui] + dFlatBonus + 0.5); // provide a nominal score to plots that improve anything
+			}
+			else if(iYieldDelta < 0)
+			{
+				iScore += int((iYieldDelta + dFlatBonus) * iAbsMultiplier - 0.5);
+#else
 				iScore += m_aiProjectedPlotYields[ui] * iAbsMultiplier;
 			}
 			else if(iYieldDelta < 0)  // the yield would go down
@@ -2185,16 +2988,79 @@ int CvBuilderTaskingAI::ScorePlot()
 			else if(iYieldDelta < 0)
 			{
 				iScore += iYieldDelta * iAbsMultiplier;
+#endif // AUI_WORKER_SCORE_PLOT_CHOP
 			}
 		}
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
 	}
 
 	if(!bAnyNegativeMultiplier && eFocusYield != NO_YIELD)
 	{
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+		double dYieldValue = AUI_WORKER_SCORE_PLOT_FLAVORS;
+		switch (eFocusYield)
+		{
+#ifdef AUI_WORKER_LOGARITHMIC_FLAVOR
+		case YIELD_FOOD:
+			dYieldValue *= log(dFoodFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_FOOD();
+			break;
+		case YIELD_PRODUCTION:
+			dYieldValue *= log(dProductionFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION();
+			break;
+		case YIELD_GOLD:
+			dYieldValue *= log(dGoldFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_GOLD();
+			break;
+		case YIELD_SCIENCE:
+			dYieldValue *= log(dScienceFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE();
+			break;
+		case YIELD_CULTURE:
+			dYieldValue *= log(dCultureFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+			break;
+		case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+			dYieldValue *= log(dCultureFlavor) * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+#endif // AUI_WORKER_EVALUATE_FAITH
+			break;
+#else
+		case YIELD_FOOD:
+			dYieldValue *= dFoodFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_FOOD();
+			break;
+		case YIELD_PRODUCTION:
+			dYieldValue *= dProductionFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_PRODUCTION();
+			break;
+		case YIELD_GOLD:
+			dYieldValue *= dGoldFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_GOLD();
+			break;
+		case YIELD_SCIENCE:
+			dYieldValue *= dScienceFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_SCIENCE();
+			break;
+		case YIELD_CULTURE:
+			dYieldValue *= dCultureFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+			break;
+		case YIELD_FAITH:
+#ifdef AUI_WORKER_EVALUATE_FAITH
+			dYieldValue *= dFaithFlavor * GC.getBUILDER_TASKING_PLOT_EVAL_MULTIPLIER_CULTURE();
+#endif // AUI_WORKER_EVALUATE_FAITH
+			break;
+#endif // AUI_WORKER_LOGARITHMIC_FLAVOR
+		}
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
 		int iYieldDelta = m_aiProjectedPlotYields[eFocusYield] - m_aiCurrentPlotYields[eFocusYield];
 		if(iYieldDelta > 0)
 		{
+#ifdef AUI_WORKER_SCORE_PLOT_FLAVORS
+#ifdef AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS
+			iScore += int(m_aiProjectedPlotYields[eFocusYield] * AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS * dYieldValue + 0.5);
+#else
+			iScore += int(m_aiProjectedPlotYields[eFocusYield] * 100 * dYieldValue + 0.5);
+#endif // AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS
+#else
+#ifdef AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS
+			iScore += m_aiProjectedPlotYields[eFocusYield] * AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS;
+#else
 			iScore += m_aiProjectedPlotYields[eFocusYield] * 100;
+#endif // AUI_WORKER_SCORE_PLOT_EFFECT_FROM_CITY_FOCUS
+#endif // AUI_WORKER_SCORE_PLOT_FLAVORS
 		}
 	}
 
@@ -2206,6 +3072,12 @@ int CvBuilderTaskingAI::ScorePlot()
 	{
 		iScore *= 2;
 	}
+#ifdef AUI_WORKER_SCORE_PLOT_REDUCED_PUPPET_SCORE
+	if (pCity->IsPuppet())
+	{
+		iScore /= AUI_WORKER_SCORE_PLOT_REDUCED_PUPPET_SCORE;
+	}
+#endif // AUI_WORKER_SCORE_PLOT_REDUCED_PUPPET_SCORE
 
 	return iScore;
 }

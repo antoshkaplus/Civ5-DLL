@@ -35,7 +35,11 @@ CvCitySiteEvaluator::~CvCitySiteEvaluator(void)
 void CvCitySiteEvaluator::Init()
 {
 	// Set up city ring multipliers
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	m_iRingModifier[0] = /*2*/ GC.getCITY_RING_3_MULTIPLIER();
+#else
 	m_iRingModifier[0] = 1;   // Items under city get handled separately
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 	m_iRingModifier[1] = /*6*/ GC.getCITY_RING_1_MULTIPLIER();
 	m_iRingModifier[2] = /*3*/ GC.getCITY_RING_2_MULTIPLIER();
 	m_iRingModifier[3] = /*2*/ GC.getCITY_RING_3_MULTIPLIER();
@@ -149,11 +153,26 @@ bool CvCitySiteEvaluator::CanFound(CvPlot* pPlot, const CvPlayer* pPlayer, bool 
 		// look at same land mass
 		iRange = GC.getMIN_CITY_RANGE();
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX;
+		for (iDY = -iRange; iDY <= iRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iDY);
+			for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iDY);
+			for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 		for(iDX = -(iRange); iDX <= iRange; iDX++)
 		{
 			for(iDY = -(iRange); iDY <= iRange; iDY++)
 			{
 				pLoopPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 				if(pLoopPlot != NULL)
 				{
@@ -201,55 +220,122 @@ void CvCitySiteEvaluator::ComputeFlavorMultipliers(CvPlayer* pPlayer)
 		if(strFlavor == "FLAVOR_GROWTH" ||
 		        strFlavor == "FLAVOR_EXPANSION")
 		{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_FOOD] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor);
+#else
 			m_iFlavorMultiplier[YIELD_FOOD] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if(pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_FOOD] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[YIELD_FOOD] += pkCitySpecializationEntry->GetFlavorValue(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
 		else if(strFlavor == "FLAVOR_GOLD" ||
 		        strFlavor == "FLAVOR_TILE_IMPROVEMENT")
 		{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_GOLD] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor);
+#else
 			m_iFlavorMultiplier[YIELD_GOLD] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if(pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_GOLD] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[YIELD_GOLD] += pkCitySpecializationEntry->GetFlavorValue(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
 		else if(strFlavor == "FLAVOR_PRODUCTION" ||
 		        strFlavor == "FLAVOR_WONDER")
 		{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_PRODUCTION] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor);
+#else
 			m_iFlavorMultiplier[YIELD_PRODUCTION] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if(pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_PRODUCTION] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[YIELD_PRODUCTION] += pkCitySpecializationEntry->GetFlavorValue(eFlavor);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
 		else if(strFlavor == "FLAVOR_SCIENCE")
 		{
 			// Doubled since only one flavor related to science
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_SCIENCE] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor) * 2;
+#else
 			m_iFlavorMultiplier[YIELD_SCIENCE] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if(pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_SCIENCE] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[YIELD_SCIENCE] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+		else if (strFlavor == "FLAVOR_CULTURE")
+		{
+			// Doubled since only one flavor related to culture
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_CULTURE] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor) * 2;
+#else
+			m_iFlavorMultiplier[YIELD_CULTURE] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			if (pkCitySpecializationEntry)
+			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_CULTURE] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2 * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
+				m_iFlavorMultiplier[YIELD_CULTURE] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+			}
+		}
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 		else if(strFlavor == "FLAVOR_HAPPINESS")
 		{
 			// Doubled since only one flavor related to Happiness
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[SITE_EVALUATION_HAPPINESS] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor) * 2;
+#else
 			m_iFlavorMultiplier[SITE_EVALUATION_HAPPINESS] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if(pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[SITE_EVALUATION_HAPPINESS] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2 * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[SITE_EVALUATION_HAPPINESS] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
 		else if(strFlavor == "FLAVOR_RELIGION")
 		{
 			// Doubled since only one flavor related to faith
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
+			m_iFlavorMultiplier[YIELD_FAITH] += pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eFlavor) * 2;
+#else
 			m_iFlavorMultiplier[YIELD_FAITH] += pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FLAVOR_MULTIPLIER_USES_GRAND_STRATEGY
 			if (pkCitySpecializationEntry)
 			{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
+				m_iFlavorMultiplier[YIELD_FAITH] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2 * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER;
+#else
 				m_iFlavorMultiplier[YIELD_FAITH] += pkCitySpecializationEntry->GetFlavorValue(eFlavor) * 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_NEXT_CITY_SPECIALIZATION_FLAVOR_MULTIPLIER
 			}
 		}
 	}
@@ -288,16 +374,21 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 	int iProductionValue = 0;
 	int iGoldValue = 0;
 	int iScienceValue = 0;
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+	int iCultureValue = 0;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 	int iFaithValue = 0;
 	int iResourceValue = 0;
 	int iStrategicValue = 0;
 
 	int iCelticForestCount = 0;
 	int iIroquoisForestCount = 0;
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 	int iBrazilJungleCount = 0;
 	int iNaturalWonderCount = 0;
 	int iDesertCount = 0;
 	int iWetlandsCount = 0;
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 
 	int iTotalFoodValue = 0;
 	int iTotalHappinessValue = 0;
@@ -313,12 +404,15 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 
 	int iCapitalArea = NULL;
 
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 	bool bIsInca = false;
 	int iAdjacentMountains = 0;
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 
 	if ( pPlayer->getCapitalCity() )
 		iCapitalArea = pPlayer->getCapitalCity()->getArea();
 
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 	// Custom code for Inca ideal terrace farm locations
 	ImprovementTypes eIncaImprovement = (ImprovementTypes)GC.getInfoTypeForString("IMPROVEMENT_TERRACE_FARM", true);  
 	if(eIncaImprovement != NO_IMPROVEMENT)
@@ -333,17 +427,37 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 			}
 		}
 	}
+#endif // This stuff has been taken care of in the plot value part in AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iDX, iMaxDX;
+	for (int iDY = -7; iDY <= 7; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = 7 - FASTMAX(0, iDY);
+		for (iDX = -7 - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = 7 - MAX(0, iDY);
+		for (iDX = -7 - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+#else
 	for (int iDX = -7; iDX <= 7; iDX++)
 	{
 		for (int iDY = -7; iDY <= 7; iDY++)
+#endif // AUI_HEXSPACE_DX_LOOPS
 		{
 			CvPlot* pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
 
 			if (pLoopPlot != NULL)
 			{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+				int iDistance = hexDistance(iDX, iDY);
+#else
 				int iDistance = plotDistance(pPlot->getX(), pPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY());
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+#ifndef AUI_HEXSPACE_DX_LOOPS
 				if (iDistance <= 7)
+#endif // AUI_HEXSPACE_DX_LOOPS
 				{
 					if ((pLoopPlot->getOwner() == NO_PLAYER) || (pLoopPlot->getOwner() == pPlayer->GetID()))
 					{
@@ -365,12 +479,46 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 							iProductionValue = 0;
 							iGoldValue = 0;
 							iScienceValue = 0;
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+							iCultureValue = 0;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+#ifdef AUI_SITE_EVALUATION_FIX_PLOT_FOUND_VALUE_RESET_FAITH_VALUE_EACH_LOOP
+							iFaithValue = 0;
+#endif // AUI_SITE_EVALUATION_FIX_PLOT_FOUND_VALUE_RESET_FAITH_VALUE_EACH_LOOP
 							iHappinessValue = 0;
 							iResourceValue = 0;
 							iStrategicValue = 0;
 
 							if (iDistance > 0 && iDistance <= NUM_CITY_RINGS)
 							{
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+								if (eYield == NO_YIELD || eYield == YIELD_FOOD)
+								{
+									iFoodValue = iRingModifier * ComputeFoodValue(pLoopPlot, pPlayer, iDistance == 0) * /*15*/ GC.getSETTLER_FOOD_MULTIPLIER();
+								}
+								if (eYield == NO_YIELD || eYield == YIELD_PRODUCTION)
+								{
+									iProductionValue = iRingModifier * ComputeProductionValue(pLoopPlot, pPlayer, iDistance == 0) * /*3*/ GC.getSETTLER_PRODUCTION_MULTIPLIER();
+								}
+								if (eYield == NO_YIELD || eYield == YIELD_GOLD)
+								{
+									iGoldValue = iRingModifier * ComputeGoldValue(pLoopPlot, pPlayer, iDistance == 0) * /*2*/ GC.getSETTLER_GOLD_MULTIPLIER();
+								}
+								if (eYield == NO_YIELD || eYield == YIELD_SCIENCE)
+								{
+									iScienceValue = iRingModifier * ComputeScienceValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSETTLER_SCIENCE_MULTIPLIER();
+								}
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+								if (eYield == NO_YIELD || eYield == YIELD_CULTURE)
+								{
+									iCultureValue = iRingModifier * ComputeCultureValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSETTLER_FAITH_MULTIPLIER();
+								}
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+								if (eYield == NO_YIELD || eYield == YIELD_FAITH)
+								{
+									iFaithValue = iRingModifier * ComputeFaithValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSETTLER_FAITH_MULTIPLIER();
+								}
+#else
 								if (eYield == NO_YIELD || eYield == YIELD_FOOD)
 								{
 									iFoodValue = iRingModifier * ComputeFoodValue(pLoopPlot, pPlayer) * /*15*/ GC.getSETTLER_FOOD_MULTIPLIER();
@@ -387,10 +535,17 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 								{
 									iScienceValue = iRingModifier * ComputeScienceValue(pLoopPlot, pPlayer) * /*1*/ GC.getSETTLER_SCIENCE_MULTIPLIER();
 								}
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+								if (eYield == NO_YIELD || eYield == YIELD_CULTURE)
+								{
+									iCultureValue = iRingModifier * ComputeCultureValue(pLoopPlot, pPlayer) * /*1*/ GC.getSETTLER_FAITH_MULTIPLIER();
+								}
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 								if (eYield == NO_YIELD || eYield == YIELD_FAITH)
 								{
 									iFaithValue = iRingModifier * ComputeFaithValue(pLoopPlot, pPlayer) * /*1*/ GC.getSETTLER_FAITH_MULTIPLIER();
 								}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 							}
 
 							// whether or not we are working these we get the benefit as long as culture can grow to take them
@@ -411,7 +566,11 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 							iTotalResourceValue += iResourceValue;
 							iTotalStrategicValue += iStrategicValue;
 
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+							int iPlotValue = iFoodValue + iHappinessValue + iProductionValue + iGoldValue + iScienceValue + iCultureValue + iFaithValue + iResourceValue;
+#else
 							int iPlotValue = iFoodValue + iHappinessValue + iProductionValue + iGoldValue + iScienceValue + iFaithValue + iResourceValue;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 							
 							if (iPlotValue == 0)
 							{
@@ -430,7 +589,11 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 							// lower value a lot if we already own this tile
 							if (iPlotValue > 0 && pLoopPlot->getOwner() == pPlayer->GetID())
 							{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_ALREADY_OWNED_DIVIDER
+								iPlotValue /= AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_ALREADY_OWNED_DIVIDER;
+#else
 								iPlotValue /= 4;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_ALREADY_OWNED_DIVIDER
 							}
 
 							// add this plot into the total
@@ -438,11 +601,17 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 
 							FeatureTypes ePlotFeature = pLoopPlot->getFeatureType();
 							ImprovementTypes ePlotImprovement = pLoopPlot->getImprovementType();
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 							ResourceTypes ePlotResource = pLoopPlot->getResourceType();
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 
 							if (ePlotFeature == FEATURE_FOREST)
 							{
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+								if (iDistance <= 5 && iDistance != 0)
+#else
 								if (iDistance <= 5)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 								{
 									++iIroquoisForestCount;
 									if (iDistance == 1)
@@ -454,6 +623,7 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 									}
 								}
 							}
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 							else if (ePlotFeature == FEATURE_JUNGLE)
 							{
 								if (iDistance <= NUM_CITY_RINGS)
@@ -504,6 +674,7 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 									
 								}
 							}
+#endif // This stuff has been taken care of in the plot value part in AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 						}
 					}
 					else // this tile is owned by someone else
@@ -537,11 +708,14 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 	{
 		rtnValue += iIroquoisForestCount * 10;	
 	}
+#if !defined(AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED) || !defined(AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_NATURAL_WONDERS)
 	else if (pPlayer->GetPlayerTraits()->GetNaturalWonderYieldModifier() > 0)	//ie: Spain
 	{
 		rtnValue += iNaturalWonderCount * m_iSpainMultiplier;	
 	}
+#endif // This bit's already taken care of by the combination of two new features in AuI
 
+#ifndef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 	// Custom code for Brazil
 	ImprovementTypes eBrazilImprovement = (ImprovementTypes)GC.getInfoTypeForString("IMPROVEMENT_BRAZILWOOD_CAMP", true);  
 	if(eBrazilImprovement != NO_IMPROVEMENT)
@@ -586,6 +760,7 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 			}
 		}
 	}
+#endif // This stuff has been taken care of in the plot value part in AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_CIV_UNIQUE_IMPROVEMENT
 
 	if (rtnValue < 0) rtnValue = 0;
 
@@ -616,6 +791,23 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 			rtnValue += rtnValue > 0 ? 25 : 0;
 			rtnValue *= 2;
 		}
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FIRST_COASTAL_CITY_MULTIPLIER
+		int iCityLoop = 0;
+		CvCity* pLoopCity = NULL;
+		bool bHasCoastal = false || pPlayer->getCapitalCity() == NULL;
+		for (pLoopCity = pPlayer->firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = pPlayer->nextCity(&iCityLoop))
+		{
+			if (pLoopCity->isCoastal())
+			{
+				bHasCoastal = true;
+				break;
+			}
+		}
+		if (!bHasCoastal)
+		{
+			rtnValue *= AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FIRST_COASTAL_CITY_MULTIPLIER;
+		}
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_FIRST_COASTAL_CITY_MULTIPLIER
 	}
 
 	// Nearby Cities?
@@ -639,8 +831,21 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 		iSweetSpot += (iExpansionFlavor > 7) ?  -1 : 0;
 		iSweetSpot += (iGrowthFlavor < 4) ?  -1 : 0;
 		iSweetSpot += (iExpansionFlavor < 4) ?  1 : 0;
+#ifdef AUI_FAST_COMP
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT
+		iSweetSpot = FASTMAX(AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT, iSweetSpot);
+#else
+		iSweetSpot = FASTMAX(4,iSweetSpot);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT
+		iSweetSpot = FASTMIN(6,iSweetSpot);
+#else
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT
+		iSweetSpot = max(AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT, iSweetSpot);
+#else
 		iSweetSpot = max(4,iSweetSpot);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_MINIMUM_SWEET_SPOT
 		iSweetSpot = min(6,iSweetSpot);
+#endif // AUI_FAST_COMP
 
 		if (iClosestCityOfMine == iSweetSpot) 
 		{
@@ -650,7 +855,11 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, YieldT
 		}
 		else if (iClosestCityOfMine < iSweetSpot)
 		{
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_CLOSER_THAN_SWEET_SPOT_MULTIPLIER
+			rtnValue = (rtnValue * AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_CLOSER_THAN_SWEET_SPOT_MULTIPLIER);
+#else
 			rtnValue /= 2;
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_TWEAKED_CLOSER_THAN_SWEET_SPOT_MULTIPLIER
 		}
 		else if (iClosestCityOfMine > 7)
 		{
@@ -715,6 +924,11 @@ int CvCitySiteEvaluator::PlotFertilityValue(CvPlot* pPlot)
 		rtnValue += ComputeProductionValue(pPlot, NULL);
 		rtnValue += ComputeGoldValue(pPlot, NULL);
 		rtnValue += ComputeScienceValue(pPlot, NULL);
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+		rtnValue += ComputeCultureValue(pPlot, NULL);
+		rtnValue += ComputeFaithValue(pPlot, NULL);
+		rtnValue += ComputeHappinessValue(pPlot, NULL);
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 		rtnValue += ComputeTradeableResourceValue(pPlot, NULL);
 	}
 
@@ -734,7 +948,11 @@ int CvCitySiteEvaluator::BestFoundValueForSpecificYield(CvPlayer* pPlayer, Yield
 // PROTECTED METHODS (can be overridden in derived classes)
 
 /// Value of plot for providing food
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeFoodValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
 int CvCitySiteEvaluator::ComputeFoodValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 {
 	int rtnValue = 0;
 
@@ -745,8 +963,42 @@ int CvCitySiteEvaluator::ComputeFoodValue(CvPlot* pPlot, CvPlayer* pPlayer)
 	}
 	else
 	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_FOOD, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_FOOD, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
 		rtnValue += pPlot->calculateNatureYield(YIELD_FOOD, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
 	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_FOOD);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_FOOD);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_FOOD);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_FOOD);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 	// From resource
 	TeamTypes eTeam = NO_TEAM;
@@ -757,14 +1009,33 @@ int CvCitySiteEvaluator::ComputeFoodValue(CvPlot* pPlot, CvPlayer* pPlayer)
 
 	ResourceTypes eResource;
 	eResource = pPlot->getResourceType(eTeam);
-	if(eResource != NO_RESOURCE)
+	if (eResource != NO_RESOURCE)
 	{
 		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_FOOD);
 
 		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
 		if(pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 		{
 			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_FOOD);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_FOOD);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_FOOD);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_FOOD) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_FOOD))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
 		}
 	}
 
@@ -791,21 +1062,72 @@ int CvCitySiteEvaluator::ComputeHappinessValue(CvPlot* pPlot, CvPlayer* pPlayer)
 		if(!pPlot->isOwned())
 		{
 			rtnValue += GC.getResourceInfo(eResource)->getHappiness();
+#ifdef AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
+			if (pPlayer)
+				rtnValue += pPlayer->GetExtraHappinessPerLuxury();
+#endif // AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
 		}
 
 		// If we don't have this resource yet, increase it's value
 		if(pPlayer)
 		{
+#ifdef AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER
+			if (pPlayer->getNumResourceTotal(eResource, false) == 0)
+			{
+#ifdef AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
+				if (pPlayer->GetHappinessFromResources() > 0)
+					rtnValue += GC.getHAPPINESS_PER_EXTRA_LUXURY();
+#endif // AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
+				rtnValue *= AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER;
+				if (pPlayer->getNumResourceTotal(eResource) == 0)
+				{
+					rtnValue *= AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER * 2;
+				}
+			}
+#else
 			if(pPlayer->getNumResourceTotal(eResource) == 0)
+#ifdef AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
+			{
+				if (pPlayer->GetHappinessFromResources() > 0)
+					rtnValue += GC.getHAPPINESS_PER_EXTRA_LUXURY();
 				rtnValue *= 5;
+			}
+#else
+				rtnValue *= 5;
+#endif AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_PLAYER_SOURCES
+#endif // AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER
 		}
 	}
+
+#ifdef AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_NATURAL_WONDERS
+	// From natural wonders
+	FeatureTypes eFeatureType = pPlot->getFeatureType();
+	if (eFeatureType != NO_FEATURE)
+	{
+		CvFeatureInfo* pFeatureInfo = GC.getFeatureInfo(eFeatureType);
+		if (pFeatureInfo &&  pFeatureInfo->IsNaturalWonder())
+		{
+			rtnValue += pFeatureInfo->getInBorderHappiness();
+#ifdef AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER
+			rtnValue *= AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER;
+#else
+			rtnValue *= 5;
+#endif // AUI_SITE_EVALUATION_COMPUTE_HAPPINESS_VALUE_TWEAKED_UNOWNED_LUXURY_MULTIPLIER
+			if (pPlayer && pPlayer->GetPlayerTraits()->GetNaturalWonderHappinessModifier() != 0)
+				rtnValue = rtnValue * (100 + pPlayer->GetPlayerTraits()->GetNaturalWonderHappinessModifier()) / 100;
+		}
+	}
+#endif // AUI_SITE_EVALUATION_FIX_COMPUTE_HAPPINESS_VALUE_NATURAL_WONDERS
 
 	return rtnValue * m_iFlavorMultiplier[SITE_EVALUATION_HAPPINESS];
 }
 
 /// Value of plot for providing hammers
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeProductionValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
 int CvCitySiteEvaluator::ComputeProductionValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 {
 	int rtnValue = 0;
 
@@ -816,8 +1138,42 @@ int CvCitySiteEvaluator::ComputeProductionValue(CvPlot* pPlot, CvPlayer* pPlayer
 	}
 	else
 	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_PRODUCTION, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_PRODUCTION, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
 		rtnValue += pPlot->calculateNatureYield(YIELD_PRODUCTION, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
 	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_PRODUCTION);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_PRODUCTION);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_PRODUCTION);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_PRODUCTION);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 	// From resource
 	TeamTypes eTeam = NO_TEAM;
@@ -833,9 +1189,28 @@ int CvCitySiteEvaluator::ComputeProductionValue(CvPlot* pPlot, CvPlayer* pPlayer
 		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_PRODUCTION);
 
 		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
 		if(pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 		{
 			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_PRODUCTION);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_PRODUCTION);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_PRODUCTION);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_PRODUCTION) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_PRODUCTION))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
 		}
 	}
 
@@ -843,7 +1218,11 @@ int CvCitySiteEvaluator::ComputeProductionValue(CvPlot* pPlot, CvPlayer* pPlayer
 }
 
 /// Value of plot for providing gold
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeGoldValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
 int CvCitySiteEvaluator::ComputeGoldValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 {
 	int rtnValue = 0;
 
@@ -854,8 +1233,42 @@ int CvCitySiteEvaluator::ComputeGoldValue(CvPlot* pPlot, CvPlayer* pPlayer)
 	}
 	else
 	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_GOLD, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_GOLD, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
 		rtnValue += pPlot->calculateNatureYield(YIELD_GOLD, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
 	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_GOLD);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_GOLD);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_GOLD);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_GOLD);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 	// From resource
 	TeamTypes eTeam = NO_TEAM;
@@ -871,9 +1284,28 @@ int CvCitySiteEvaluator::ComputeGoldValue(CvPlot* pPlot, CvPlayer* pPlayer)
 		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_GOLD);
 
 		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
 		if(pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 		{
 			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_GOLD);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_GOLD);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_GOLD);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_GOLD) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_GOLD))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
 		}
 	}
 
@@ -881,7 +1313,11 @@ int CvCitySiteEvaluator::ComputeGoldValue(CvPlot* pPlot, CvPlayer* pPlayer)
 }
 
 /// Value of plot for providing science
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeScienceValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
 int CvCitySiteEvaluator::ComputeScienceValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 {
 	int rtnValue = 0;
 
@@ -895,8 +1331,42 @@ int CvCitySiteEvaluator::ComputeScienceValue(CvPlot* pPlot, CvPlayer* pPlayer)
 	}
 	else
 	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_SCIENCE, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_SCIENCE, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
 		rtnValue += pPlot->calculateNatureYield(YIELD_SCIENCE, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
 	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_SCIENCE);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_SCIENCE);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_SCIENCE);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_SCIENCE);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 	// From resource
 	TeamTypes eTeam = NO_TEAM;
@@ -912,17 +1382,140 @@ int CvCitySiteEvaluator::ComputeScienceValue(CvPlot* pPlot, CvPlayer* pPlayer)
 		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_SCIENCE);
 
 		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
 		if(pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 		{
 			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_SCIENCE);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_SCIENCE);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_SCIENCE);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_SCIENCE) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_SCIENCE))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
 		}
 	}
 
 	return rtnValue * m_iFlavorMultiplier[YIELD_SCIENCE];
 }
 
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+/// Value of plot for providing culture
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeCultureValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
+int CvCitySiteEvaluator::ComputeCultureValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+{
+	int rtnValue = 0;
+
+	CvAssert(pPlot);
+	if (!pPlot) return rtnValue;
+
+	// From tile yield
+	if (pPlayer == NULL)
+	{
+		rtnValue += pPlot->calculateNatureYield(YIELD_CULTURE, NO_TEAM);
+	}
+	else
+	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_CULTURE, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_CULTURE, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_CULTURE, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_CULTURE);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_CULTURE);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_CULTURE);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_CULTURE);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+
+	// From resource
+	TeamTypes eTeam = NO_TEAM;
+	if (pPlayer != NULL)
+	{
+		eTeam = pPlayer->getTeam();
+	}
+
+	ResourceTypes eResource;
+	eResource = pPlot->getResourceType(eTeam);
+	if (eResource != NO_RESOURCE)
+	{
+		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_CULTURE);
+
+		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
+		if (pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		{
+			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_CULTURE);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_CULTURE);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_CULTURE);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_CULTURE) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_CULTURE))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+
+	return rtnValue * m_iFlavorMultiplier[YIELD_CULTURE];
+}
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+
 /// Vale of plot for providing faith
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+int CvCitySiteEvaluator::ComputeFaithValue(CvPlot* pPlot, CvPlayer* pPlayer, bool bCityPlot)
+#else
 int CvCitySiteEvaluator::ComputeFaithValue(CvPlot* pPlot, CvPlayer* pPlayer)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 {
 	int rtnValue = 0;
 
@@ -936,8 +1529,42 @@ int CvCitySiteEvaluator::ComputeFaithValue(CvPlot* pPlot, CvPlayer* pPlayer)
 	}
 	else
 	{
+#ifdef AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		rtnValue += pPlot->calculateNatureYield(YIELD_FAITH, pPlayer->getTeam(), false, (bCityPlot ? NO_PLAYER : pPlayer->GetID()));
+#else
+		rtnValue += pPlot->calculateNatureYield(YIELD_FAITH, pPlayer->getTeam(), false, pPlayer->GetID());
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+#else
 		rtnValue += pPlot->calculateNatureYield(YIELD_FAITH, pPlayer->getTeam());
+#endif // AUI_PLOT_CALCULATE_NATURE_YIELD_USE_POTENTIAL_FUTURE_OWNER_IF_UNOWNED
 	}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+	if (bCityPlot)
+	{
+		CvYieldInfo* pYieldInfo = GC.getYieldInfo(YIELD_FAITH);
+		if (pYieldInfo)
+		{
+			rtnValue += pYieldInfo->getCityChange();
+#ifdef AUI_FAST_COMP
+			rtnValue = FASTMAX(rtnValue, pYieldInfo->getMinCity());
+#else
+			rtnValue = MAX(rtnValue, pYieldInfo->getMinCity());
+#endif // AUI_FAST_COMP
+		}
+		if (pPlayer)
+		{
+			rtnValue += pPlayer->GetCityYieldChange(YIELD_FAITH);
+			if (pPlot->isCoastalLand(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
+			{
+				rtnValue += pPlayer->GetCoastalCityYieldChange(YIELD_FAITH);
+			}
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			rtnValue += pPlayer->GetPlayerTraits()->GetFreeCityYield(YIELD_FAITH);
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+		}
+	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 	// From resource
 	TeamTypes eTeam = NO_TEAM;
@@ -953,9 +1580,28 @@ int CvCitySiteEvaluator::ComputeFaithValue(CvPlot* pPlot, CvPlayer* pPlayer)
 		rtnValue += GC.getResourceInfo(eResource)->getYieldChange(YIELD_FAITH);
 
 		CvImprovementEntry* pImprovement = GC.GetGameImprovements()->GetImprovementForResource(eResource);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+		if (pImprovement && !bCityPlot)
+#else
 		if(pImprovement)
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 		{
 			rtnValue += pImprovement->GetImprovementResourceYield(eResource, YIELD_FAITH);
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
+			if (pPlayer)
+				rtnValue += pPlayer->GetPlayerTraits()->GetImprovementYieldChange((ImprovementTypes)pImprovement->GetID(), YIELD_FAITH);
+		}
+		if (pPlayer && GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_STRATEGIC)
+		{
+			rtnValue += pPlayer->GetPlayerTraits()->GetYieldChangeStrategicResources(YIELD_FAITH);
+		}
+	}
+	if (pPlayer && pPlayer->getExtraYieldThreshold(YIELD_FAITH) > 0)
+	{
+		if (rtnValue >= pPlayer->getExtraYieldThreshold(YIELD_FAITH))
+		{
+			rtnValue += GC.getEXTRA_YIELD();
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_CONSIDER_PLAYER_TRAIT
 		}
 	}
 
@@ -1015,11 +1661,80 @@ int CvCitySiteEvaluator::ComputeStrategicValue(CvPlot* pPlot, CvPlayer* pPlayer,
 	CvAssert(pPlot);
 	if(!pPlot) return rtnValue;
 
+#ifdef AUI_PLOT_CALCULATE_STRATEGIC_VALUE
+	// Strategic value calculation now happens on the plot side
+#ifdef AUI_FAST_COMP
+	rtnValue += pPlot->getStrategicValue(true, (iPlotsFromCity == 0)) * (iPlotsFromCity == 0 ? 2 : 1) / FASTMAX(1, iPlotsFromCity);
+#else
+	rtnValue += pPlot->getStrategicValue(true, (iPlotsFromCity == 0)) * (iPlotsFromCity == 0 ? 2 : 1) / MAX(1, iPlotsFromCity);
+#endif // AUI_FAST_COMP
+#else
+#ifdef AUI_SITE_EVALUATION_COMPUTE_STRATEGIC_VALUE_TWEAKED_CHOKEPOINT_CALCULATION
+	// Each neighboring plot where the tiles both CW and CCW to that plot have a different land type are considered "strategic"
+	// Eg. if the tiles surrounding this one are water-water-land*-water*-peak*-land*, this tile has four strategic plots indicated by the star
+	// Since this plot is a land choke point between southeastern and northwestern land tiles and a water choke point between the three neighboring water tiles
+	int iStrategicPlots = 0;
+	// "High Value" strategic plots are those where a primary plot type is choked off (Water for naval maps, land for non-naval maps)
+	int iHighValueStrategicPlots = 0;
+	// Only passable terrain can have strategic value now
+	if (!pPlot->isImpassable() && !pPlot->isMountain())
+	{
+		for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+		{
+			CvPlot* pCheckPlot = plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)iI);
+			CvPlot* pCWPlot = plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)((iI + 1) % NUM_DIRECTION_TYPES));
+			CvPlot* pCCWPlot = plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)((NUM_DIRECTION_TYPES + iI - 1) % NUM_DIRECTION_TYPES));
+			if (pCheckPlot && pCWPlot && pCCWPlot)
+			{
+				if (pCheckPlot->isImpassable() || pCheckPlot->isMountain())
+				{
+					if (!pCWPlot->isImpassable() && !pCWPlot->isMountain() && !pCCWPlot->isImpassable() && !pCCWPlot->isMountain() &&
+						(iPlotsFromCity == 0 || (pPlot->isWater() == pCWPlot->isWater() && pPlot->isWater() == pCCWPlot->isWater())))
+					{
+						iStrategicPlots++;
+						iHighValueStrategicPlots++;
+					}
+				}
+				else if (pCheckPlot->isWater())
+				{
+					if (!pCWPlot->isWater() && !pCCWPlot->isWater() &&
+						(iPlotsFromCity == 0 || pPlot->isWater() || (!pCWPlot->isImpassable() && !pCWPlot->isMountain() && !pCCWPlot->isImpassable() && !pCCWPlot->isMountain())))
+					{
+						iStrategicPlots++;
+						if (GC.getMap().GetAIMapHint() & 1)
+						{
+							iHighValueStrategicPlots++;
+						}
+					}
+				}
+				else
+				{
+					if ((pCWPlot->isWater() || pCWPlot->isImpassable() || pCWPlot->isMountain()) && (pCCWPlot->isWater() || pCCWPlot->isImpassable() || pCCWPlot->isMountain()) &&
+						(iPlotsFromCity == 0 || !pPlot->isWater()))
+					{
+						iStrategicPlots++;
+						if (!(GC.getMap().GetAIMapHint() & 1))
+						{
+							iHighValueStrategicPlots++;
+						}
+					}
+				}
+			}
+		}
+	}
+	// Plot is only a choke point if there are at least two strategic plots
+	if (iStrategicPlots > 1)
+	{
+		rtnValue += /*5*/ GC.getCHOKEPOINT_STRATEGIC_VALUE() * (iStrategicPlots + iHighValueStrategicPlots) / MAX(iPlotsFromCity, 1) * (iPlotsFromCity == 0 ? 2 : 1);
+	}
+#else
 	// Possible chokepoint if impassable terrain and exactly 2 plots from city
 	if(iPlotsFromCity == 2 && (pPlot->isImpassable() || pPlot->isMountain()))
 	{
 		rtnValue += /*5*/ GC.getCHOKEPOINT_STRATEGIC_VALUE();
 	}
+#endif // AUI_SITE_EVALUATION_COMPUTE_STRATEGIC_VALUE_TWEAKED_CHOKEPOINT_CALCULATION
+#endif // AUI_PLOT_CALCULATE_STRATEGIC_VALUE
 
 	// Hills in first ring are useful for defense and production
 	if(iPlotsFromCity == 1 && pPlot->isHills())
@@ -1138,11 +1853,14 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 	int iI;
 	CvPlot* pLoopPlot(NULL);
 	int iCelticForestCount = 0;
+#ifdef AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
+	int iIroquoisForestCount = 0;
+#endif // AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
 
 	CvAssert(pPlot);
-	if(!pPlot) return rtnValue;
+	if (!pPlot) return rtnValue;
 
-	if(!CanFound(pPlot, pPlayer, false))
+	if (!CanFound(pPlot, pPlayer, false))
 	{
 		return rtnValue;
 	}
@@ -1150,18 +1868,18 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 	// Is there any reason this site doesn't work for a start location?
 	//
 	// Not on top of a goody hut
-	if(pPlot->isGoody())
+	if (pPlot->isGoody())
 	{
 		return 0;
 	}
 
 	// We have our own special method of scoring, so don't call the base class for that (like settler version does)
-	for(iI = 0; iI < NUM_CITY_PLOTS; iI++)
+	for (iI = 0; iI < NUM_CITY_PLOTS; iI++)
 	{
 		pLoopPlot = plotCity(pPlot->getX(), pPlot->getY(), iI);
 
 		// Too close to map edge?
-		if(pLoopPlot == NULL)
+		if (pLoopPlot == NULL)
 		{
 			return 0;
 		}
@@ -1169,9 +1887,22 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 		{
 			int iDistance = plotDistance(pPlot->getX(), pPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY());
 			CvAssert(iDistance <= NUM_CITY_RINGS);
-			if(iDistance > NUM_CITY_RINGS) continue;
+			if (iDistance > NUM_CITY_RINGS) continue;
 			int iRingModifier = m_iRingModifier[iDistance];
 
+#ifdef AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
+			rtnValue += iRingModifier * ComputeFoodValue(pLoopPlot, pPlayer, iDistance == 0) * /*6*/ GC.getSTART_AREA_FOOD_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeHappinessValue(pLoopPlot, pPlayer) * /*12*/ GC.getSTART_AREA_HAPPINESS_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeProductionValue(pLoopPlot, pPlayer, iDistance == 0) * /*8*/ GC.getSTART_AREA_PRODUCTION_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeGoldValue(pLoopPlot, pPlayer, iDistance == 0) * /*2*/ GC.getSTART_AREA_GOLD_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeScienceValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSTART_AREA_SCIENCE_MULTIPLIER();
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+			rtnValue += iRingModifier * ComputeCultureValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSTART_AREA_FAITH_MULTIPLIER();
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+			rtnValue += iRingModifier * ComputeFaithValue(pLoopPlot, pPlayer, iDistance == 0) * /*1*/ GC.getSTART_AREA_FAITH_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeTradeableResourceValue(pLoopPlot, pPlayer) * /*1*/ GC.getSTART_AREA_RESOURCE_MULTIPLIER();
+			rtnValue += iRingModifier * ComputeStrategicValue(pLoopPlot, pPlayer, iDistance) * /*1*/ GC.getSTART_AREA_STRATEGIC_MULTIPLIER();
+#else
 			// Skip the city plot itself for now
 			if(iDistance != 0)
 			{
@@ -1180,13 +1911,30 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 				rtnValue += iRingModifier * ComputeProductionValue(pLoopPlot, pPlayer) * /*8*/ GC.getSTART_AREA_PRODUCTION_MULTIPLIER();
 				rtnValue += iRingModifier * ComputeGoldValue(pLoopPlot, pPlayer) * /*2*/ GC.getSTART_AREA_GOLD_MULTIPLIER();
 				rtnValue += iRingModifier * ComputeScienceValue(pLoopPlot, pPlayer) * /*1*/ GC.getSTART_AREA_SCIENCE_MULTIPLIER();
+#ifdef AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
+				rtnValue += iRingModifier * ComputeCultureValue(pLoopPlot, pPlayer) * /*1*/ GC.getSTART_AREA_FAITH_MULTIPLIER();
+#endif // AUI_SITE_EVALUATION_PLOT_FOUND_VALUE_CONSIDER_CULTURE
 				rtnValue += iRingModifier * ComputeFaithValue(pLoopPlot, pPlayer) * /*1*/ GC.getSTART_AREA_FAITH_MULTIPLIER();
 				rtnValue += iRingModifier * ComputeTradeableResourceValue(pLoopPlot, pPlayer) * /*1*/ GC.getSTART_AREA_RESOURCE_MULTIPLIER();
 				rtnValue += iRingModifier * ComputeStrategicValue(pLoopPlot, pPlayer, iDistance) * /*1*/ GC.getSTART_AREA_STRATEGIC_MULTIPLIER();
 			}
+#endif // AUI_SITE_EVALUATION_COMPUTE_YIELD_VALUE_RECOGNIZE_CITY_PLOT
 
 			if (pPlayer)
 			{
+#ifdef AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
+				if (pLoopPlot->getFeatureType() == FEATURE_FOREST)
+				{
+					if (iDistance != 0)
+					{
+						iIroquoisForestCount++;
+						if (iDistance == 1 && pLoopPlot->getImprovementType() == NO_IMPROVEMENT)
+						{
+							iCelticForestCount++;
+						}
+					}
+				}
+#else
 				if (iDistance == 1 && pLoopPlot->getFeatureType() == FEATURE_FOREST)
 				{
 					if (pLoopPlot->getImprovementType() == NO_IMPROVEMENT && pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest())
@@ -1194,10 +1942,31 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 						iCelticForestCount += 1;
 					}
 				}
+#endif // AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
 			}
 		}
 	}
 
+#ifdef AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
+	if (pPlayer)
+	{
+		if (pPlayer->GetPlayerTraits()->IsFaithFromUnimprovedForest())
+		{
+			if (iCelticForestCount >= 3)
+			{
+				rtnValue += 2 * 1000 * m_iFlavorMultiplier[YIELD_FAITH];
+			}
+			else if (iCelticForestCount >= 1)
+			{
+				rtnValue += 1 * 1000 * m_iFlavorMultiplier[YIELD_FAITH];
+			}
+		}
+		else if (pPlayer->GetPlayerTraits()->IsMoveFriendlyWoodsAsRoad())
+		{
+			rtnValue += iIroquoisForestCount * 10;
+		}
+}
+#else
 	if (iCelticForestCount >= 3)
 	{
 		rtnValue += 2 * 1000 * m_iFlavorMultiplier[YIELD_FAITH];
@@ -1206,6 +1975,7 @@ int CvSiteEvaluatorForStart::PlotFoundValue(CvPlot* pPlot, CvPlayer* pPlayer, Yi
 	{
 		rtnValue += 1 * 1000 * m_iFlavorMultiplier[YIELD_FAITH];
 	}
+#endif // AUI_START_SITE_EVALUATION_FIX_MISSING_IROQUOIS_FLAVOR
 
 	if(rtnValue < 0) rtnValue = 0;
 

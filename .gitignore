@@ -1,5 +1,6 @@
 #ignore everything except h and cpp files
 *
+!*.sln
 !*/
 !*.h
 !*.cpp

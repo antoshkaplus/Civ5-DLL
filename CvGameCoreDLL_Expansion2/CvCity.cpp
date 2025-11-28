@@ -321,11 +321,28 @@ void CvCity::init(int iID, PlayerTypes eOwner, int iX, int iY, bool bBumpUnits, 
 	pPlot->SetCityPurchaseID(m_iID);
 
 	int iRange = 1;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pLoopPlot;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -iRange; iDX <= iRange; iDX++)
 	{
 		for(int iDY = -iRange; iDY <= iRange; iDY++)
 		{
 			CvPlot* pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(pLoopPlot != NULL)
 			{
 				if(pLoopPlot != NULL)
@@ -474,7 +491,9 @@ void CvCity::init(int iID, PlayerTypes eOwner, int iX, int iY, bool bBumpUnits, 
 		}
 	}
 
+#ifndef AUI_HEXSPACE_DX_LOOPS
 	CvPlot* pLoopPlot;
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 	// We may need to link Resources to this City if it's constructed within previous borders and the Resources were too far away for another City to link to
 	for(int iJ = 0; iJ < NUM_CITY_PLOTS; iJ++)
@@ -1440,7 +1459,11 @@ CvPlayer* CvCity::GetPlayer()
 //	--------------------------------------------------------------------------------
 void CvCity::doTurn()
 {
+#ifdef AUI_PERF_LOGGING_FORMATTING_TWEAKS
+	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCity::doTurn, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()));
+#else
 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCity::doTurn, Turn %03d, %s, %s,", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
+#endif // AUI_PERF_LOGGING_FORMATTING_TWEAKS
 
 	VALIDATE_OBJECT
 	CvPlot* pLoopPlot;
@@ -2773,11 +2796,28 @@ void CvCity::DoUpdateFeatureSurrounded()
 	// Look two tiles around this city in every direction to see if at least half the plots are covered in a removable feature
 	const int iRange = 2;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pLoopPlot;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -iRange; iDX <= iRange; iDX++)
 	{
 		for(int iDY = -iRange; iDY <= iRange; iDY++)
 		{
 			CvPlot* pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			// Increase total plot count
 			iTotalPlots++;
@@ -7412,6 +7452,21 @@ void CvCity::DoJONSCultureLevelIncrease()
 			pLog->Msg(strBaseString);
 		}
 		DoAcquirePlot(pPlotToAcquire->getX(), pPlotToAcquire->getY());
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem) 
+		{
+			CvLuaArgsHandle args;
+			args->Push(getOwner());
+			args->Push(GetID());
+			args->Push(pPlotToAcquire->getX());
+			args->Push(pPlotToAcquire->getY());
+			args->Push(false); // bGold
+			args->Push(true); // bFaith/bCulture
+
+			bool bResult;
+			LuaSupport::CallHook(pkScriptSystem, "CityBoughtPlot", args.get(), bResult);
+		}
 	}
 }
 
@@ -8903,6 +8958,22 @@ bool CvCity::IsBlockaded() const
 	}
 
 	int iRange = 2;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pLoopPlot;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	CvPlot* pLoopPlot = NULL;
 
 	for(int iDX = -iRange; iDX <= iRange; iDX++)
@@ -8910,6 +8981,7 @@ bool CvCity::IsBlockaded() const
 		for(int iDY = -iRange; iDY <= iRange; iDY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(!pLoopPlot)
 			{
 				continue;
@@ -10632,11 +10704,27 @@ bool CvCity::CanBuyAnyPlot(void)
 		}
 	}
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iMaxRange - FASTMAX(0, iDY);
+		for (iDX = -iMaxRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iMaxRange - MAX(0, iDY);
+		for (iDX = -iMaxRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -iMaxRange; iDX <= iMaxRange; iDX++)
 	{
 		for(int iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iMaxRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(pLoopPlot != NULL)
 			{
 				if(pLoopPlot->getOwner() != NO_PLAYER)
@@ -10725,16 +10813,50 @@ void CvCity::GetBuyablePlotList(std::vector<int>& aiPlotList)
 
 	ImprovementTypes eBarbCamptype = (ImprovementTypes)GC.getBARBARIAN_CAMP_IMPROVEMENT();
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+	for (iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iMaxRange - FASTMAX(0, iDY);
+		for (iDX = -iMaxRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iMaxRange - MAX(0, iDY);
+		for (iDX = -iMaxRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for (iDX = -iMaxRange; iDX <= iMaxRange; iDX++)
 	{
 		for (iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iMaxRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if (pLoopPlot != NULL)
 			{
 				if (pLoopPlot->getOwner() != NO_PLAYER)
 				{
 					continue;
+				}
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem) 
+				{
+					CvLuaArgsHandle args;
+					args->Push(getOwner());
+					args->Push(GetID());
+					args->Push(pLoopPlot->getX());
+					args->Push(pLoopPlot->getY());
+
+					bool bResult = false;
+					if (LuaSupport::CallTestAll(pkScriptSystem, "CityCanAcquirePlot", args.get(), bResult))
+					{
+						if (bResult == false) {
+							continue;
+						}
+					}
 				}
 
 				// we can use the faster, but slightly inaccurate pathfinder here - after all we are using a rand in the equation
@@ -10752,7 +10874,11 @@ void CvCity::GetBuyablePlotList(std::vector<int>& aiPlotList)
 						bool bBonusResource = GC.getResourceInfo(eResource)->getResourceUsage() == RESOURCEUSAGE_BONUS;
 						if (bBonusResource)
 						{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+							if (hexDistance(iDX, iDY) > NUM_CITY_RINGS)
+#else
 							if (plotDistance(pLoopPlot->getX(),pLoopPlot->getY(),getX(),getY()) > NUM_CITY_RINGS)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 							{
 								// undo the bonus - we can't work this tile from this city
 								iInfluenceCost -= iPLOT_INFLUENCE_RESOURCE_COST;
@@ -10774,7 +10900,11 @@ void CvCity::GetBuyablePlotList(std::vector<int>& aiPlotList)
 						}
 
 						// if we can't work this tile in this city make it much less likely to be picked
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+						if (hexDistance(iDX, iDY) > NUM_CITY_RINGS)
+#else
 						if (plotDistance(pLoopPlot->getX(),pLoopPlot->getY(),getX(),getY()) > NUM_CITY_RINGS)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 						{
 							iInfluenceCost += iPLOT_INFLUENCE_RING_COST;
 						}
@@ -11007,6 +11137,21 @@ void CvCity::BuyPlot(int iPlotX, int iPlotY)
 	}
 	DoAcquirePlot(iPlotX, iPlotY);
 
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem) 
+	{
+		CvLuaArgsHandle args;
+		args->Push(getOwner());
+		args->Push(GetID());
+		args->Push(plot()->getX());
+		args->Push(plot()->getY());
+		args->Push(true); // bGold
+		args->Push(false); // bFaith/bCulture
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "CityBoughtPlot", args.get(), bResult);
+	}
+
 	//Achievement test for purchasing 1000 tiles
 	if(thisPlayer.isHuman() && !GC.getGame().isGameMultiPlayer())
 	{
@@ -11044,11 +11189,27 @@ int CvCity::GetBuyPlotScore(int& iBestX, int& iBestY)
 
 	int iDX, iDY;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+	for (iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iMaxRange - FASTMAX(0, iDY);
+		for (iDX = -iMaxRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iMaxRange - MAX(0, iDY);
+		for (iDX = -iMaxRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(iDX = -iMaxRange; iDX <= iMaxRange; iDX++)
 	{
 		for(iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iMaxRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(pLoopPlot != NULL)
 			{
 				// Can we actually buy this plot?
@@ -11240,11 +11401,27 @@ void CvCity::DoUpdateCheapestPlotInfluence()
 
 	int iDX, iDY;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+	for (iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iMaxRange - FASTMAX(0, iDY);
+		for (iDX = -iMaxRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iMaxRange - MAX(0, iDY);
+		for (iDX = -iMaxRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(iDX = -iMaxRange; iDX <= iMaxRange; iDX++)
 	{
 		for(iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iMaxRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(pLoopPlot != NULL)
 			{
 				// If the plot's not owned by us, it doesn't matter
@@ -11490,6 +11667,20 @@ void CvCity::popOrder(int iNum, bool bFinish, bool bChoose)
 			int iResult = CreateUnit(eTrainUnit, eTrainAIUnit);
 			if(iResult != FFreeList::INVALID_INDEX)
 			{
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem) 
+				{
+					CvLuaArgsHandle args;
+					args->Push(getOwner());
+					args->Push(GetID());
+					args->Push(GET_PLAYER(getOwner()).getUnit(iResult)->GetID()); // This is probably just iResult
+					args->Push(false); // bGold
+					args->Push(false); // bFaith/bCulture
+
+					bool bResult;
+					LuaSupport::CallHook(pkScriptSystem, "CityTrained", args.get(), bResult);
+				}
+
 				iProductionNeeded = getProductionNeeded(eTrainUnit) * 100;
 
 				// max overflow is the value of the item produced (to eliminate prebuild exploits)
@@ -11542,6 +11733,20 @@ void CvCity::popOrder(int iNum, bool bFinish, bool bChoose)
 				bool bResult = CreateBuilding(eConstructBuilding);
 				DEBUG_VARIABLE(bResult);
 				CvAssertMsg(bResult, "CreateBuilding failed");
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem) 
+				{
+					CvLuaArgsHandle args;
+					args->Push(getOwner());
+					args->Push(GetID());
+					args->Push(eConstructBuilding);
+					args->Push(false); // bGold
+					args->Push(false); // bFaith/bCulture
+
+					bool bScriptResult;
+					LuaSupport::CallHook(pkScriptSystem, "CityConstructed", args.get(), bScriptResult);
+				}
 
 				iProductionNeeded = getProductionNeeded(eConstructBuilding) * 100;
 				// max overflow is the value of the item produced (to eliminate prebuild exploits)
@@ -11599,6 +11804,20 @@ void CvCity::popOrder(int iNum, bool bFinish, bool bChoose)
 			bool bResult = CreateProject(eCreateProject);
 			DEBUG_VARIABLE(bResult);
 			CvAssertMsg(bResult, "Failed to create project");
+
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) 
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(eCreateProject);
+				args->Push(false); // bGold
+				args->Push(false); // bFaith/bCulture
+
+				bool bScriptResult;
+				LuaSupport::CallHook(pkScriptSystem, "CityCreated", args.get(), bScriptResult);
+			}
 
 			iProductionNeeded = getProductionNeeded(eCreateProject) * 100;
 			// max overflow is the value of the item produced (to eliminate prebuild exploits)
@@ -11940,6 +12159,7 @@ int CvCity::CreateUnit(UnitTypes eUnitType, UnitAITypes eAIType, bool bUseToSati
 		m_unitBeingBuiltForOperation.Invalidate();
 	}
 
+#ifndef AUI_CITY_FIX_CREATE_UNIT_EXPLORE_ASSIGNMENT_TO_ECONOMIC
 	// Any AI unit with explore AI as a secondary unit AI (e.g. warriors) are assigned that unit AI if this AI player needs to explore more
 	else if(!pUnit->isHuman() && !thisPlayer.isMinorCiv())
 	{
@@ -11990,6 +12210,7 @@ int CvCity::CreateUnit(UnitTypes eUnitType, UnitAITypes eAIType, bool bUseToSati
 			}
 		}
 	}
+#endif // AUI_CITY_FIX_CREATE_UNIT_EXPLORE_ASSIGNMENT_TO_ECONOMIC
 	//Increment for stat tracking and achievements
 	if(pUnit->isHuman())
 	{
@@ -12200,6 +12421,36 @@ bool CvCity::CanPlaceUnitHere(UnitTypes eUnitType)
 	}
 	return true;
 }
+
+#if defined(AUI_CITY_FIX_BUILDING_PURCHASES_WITH_GOLD) || defined(AUI_RELIGION_FIX_DO_FAITH_PURCHASES_DO_HURRY_WITH_FAITH)
+/// Can we purchase this production order with gold?
+bool CvCity::IsCanPurchase(OrderData* pOrder, YieldTypes eCurrency)
+{
+	UnitTypes eUnitType = NO_UNIT;
+	BuildingTypes eBuildingType = NO_BUILDING;
+	ProjectTypes eProjectType = NO_PROJECT;
+
+	switch (pOrder->eOrderType)
+	{
+	case ORDER_TRAIN:
+		eUnitType = ((UnitTypes)(pOrder->iData1));
+		break;
+
+	case ORDER_CONSTRUCT:
+		eBuildingType = ((BuildingTypes)(pOrder->iData1));
+		break;
+
+	case ORDER_CREATE:
+		eProjectType = ((ProjectTypes)(pOrder->iData1));
+		break;
+
+	default:
+		return false;
+	}
+
+	return IsCanPurchase(true, true, eUnitType, eBuildingType, eProjectType, eCurrency);
+}
+#endif
 
 //	--------------------------------------------------------------------------------
 // Is this city allowed to purchase something right now?
@@ -12414,7 +12665,7 @@ bool CvCity::IsCanPurchase(bool bTestPurchaseCost, bool bTestTrainable, UnitType
 
 					if(pkBuildingInfo->IsBuildingClassNeededInCity(iI))
 					{
-						CvCivilizationInfo& thisCivInfo = *GC.getCivilizationInfo(getCivilizationType());
+						CvCivilizationInfo& thisCivInfo = getCivilizationInfo();
 						ePrereqBuilding = ((BuildingTypes)(thisCivInfo.getCivilizationBuildings(iI)));
 
 						if(ePrereqBuilding != NO_BUILDING)
@@ -12449,6 +12700,40 @@ bool CvCity::IsCanPurchase(bool bTestPurchaseCost, bool bTestTrainable, UnitType
 
 	return true;
 }
+
+#if defined(AUI_CITY_FIX_BUILDING_PURCHASES_WITH_GOLD) || defined(AUI_RELIGION_FIX_DO_FAITH_PURCHASES_DO_HURRY_WITH_FAITH)
+/// AMS: Purchase the order at the specified index (0 is what we're currently producing)
+void CvCity::PurchaseOrder(int iIndex, YieldTypes eCurrency)
+{	
+	UnitTypes eUnitType = NO_UNIT;
+	BuildingTypes eBuildingType = NO_BUILDING;
+	ProjectTypes eProjectType = NO_PROJECT;
+	OrderData* pOrder = getOrderFromQueue(iIndex);
+
+	if (pOrder)
+	{
+		switch (pOrder->eOrderType)
+		{
+		case ORDER_TRAIN:
+			eUnitType = ((UnitTypes)(pOrder->iData1));
+			break;
+
+		case ORDER_CONSTRUCT:
+			eBuildingType = ((BuildingTypes)(pOrder->iData1));
+			break;
+
+		case ORDER_CREATE:
+			eProjectType = ((ProjectTypes)(pOrder->iData1));
+			break;
+
+		default:
+			return;
+		}
+	}
+
+	Purchase(eUnitType, eBuildingType, eProjectType, eCurrency);
+}
+#endif
 
 //	--------------------------------------------------------------------------------
 // purchase something at the city
@@ -12506,11 +12791,40 @@ void CvCity::Purchase(UnitTypes eUnitType, BuildingTypes eBuildingType, ProjectT
 				{
 					pUnit->setMoves(0);
 				}
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem) 
+				{
+					CvLuaArgsHandle args;
+					args->Push(getOwner());
+					args->Push(GetID());
+					args->Push(pUnit->GetID());
+					args->Push(true); // bGold
+					args->Push(false); // bFaith/bCulture
+
+					bool bScriptResult;
+					LuaSupport::CallHook(pkScriptSystem, "CityTrained", args.get(), bScriptResult);
+				}
 			}
 		}
 		else if(eBuildingType >= 0)
 		{
 			bResult = CreateBuilding(eBuildingType);
+
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) 
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(eBuildingType);
+				args->Push(true); // bGold
+				args->Push(false); // bFaith/bCulture
+
+				bool bScriptResult;
+				LuaSupport::CallHook(pkScriptSystem, "CityConstructed", args.get(), bScriptResult);
+			}
+
 			CleanUpQueue(); // cleans out items from the queue that may be invalidated by the recent construction
 			CvAssertMsg(bResult, "Unable to create building");
 		}
@@ -12518,6 +12832,20 @@ void CvCity::Purchase(UnitTypes eUnitType, BuildingTypes eBuildingType, ProjectT
 		{
 			bResult = CreateProject(eProjectType);
 			CvAssertMsg(bResult, "Unable to create project");
+
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) 
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(eProjectType);
+				args->Push(true); // bGold
+				args->Push(false); // bFaith/bCulture
+
+				bool bScriptResult;
+				LuaSupport::CallHook(pkScriptSystem, "CityCreated", args.get(), bScriptResult);
+			}
 		}
 	}
 	break;
@@ -12545,6 +12873,20 @@ void CvCity::Purchase(UnitTypes eUnitType, BuildingTypes eBuildingType, ProjectT
 
 			CvUnit* pUnit = kPlayer.getUnit(iResult);
 			pUnit->setMoves(0);
+
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) 
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(pUnit->GetID());
+				args->Push(false); // bGold
+				args->Push(true); // bFaith/bCulture
+
+				bool bResult;
+				LuaSupport::CallHook(pkScriptSystem, "CityTrained", args.get(), bResult);
+			}
 
 			// Prophets are always of the religion the player founded
 			ReligionTypes eReligion;
@@ -12643,6 +12985,20 @@ void CvCity::Purchase(UnitTypes eUnitType, BuildingTypes eBuildingType, ProjectT
 			bResult = CreateBuilding(eBuildingType);
 			CleanUpQueue(); // cleans out items from the queue that may be invalidated by the recent construction
 			CvAssertMsg(bResult, "Unable to create building");
+
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem)
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(eBuildingType);
+				args->Push(false); // bGold
+				args->Push(true); // bFaith/bCulture
+
+				bool bScriptResult;
+				LuaSupport::CallHook(pkScriptSystem, "CityConstructed", args.get(), bScriptResult);
+			}
 
 			kPlayer.ChangeFaith(-iFaithCost);
 
@@ -13881,11 +14237,27 @@ bool CvCity::isValidBuildingLocation(BuildingTypes eBuilding) const
 		const int iMountainRange = 2;
 		CvPlot* pLoopPlot;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iDX;
+		for (int iDY = -iMountainRange; iDY <= iMountainRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iMountainRange - FASTMAX(0, iDY);
+			for (iDX = -iMountainRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iMountainRange - MAX(0, iDY);
+			for (iDX = -iMountainRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				// No need for range check because loops are set up properly
+				pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 		for(int iDX = -iMountainRange; iDX <= iMountainRange; iDX++)
 		{
 			for(int iDY = -iMountainRange; iDY <= iMountainRange; iDY++)
 			{
 				pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iMountainRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 				if(pLoopPlot)
 				{
 					if(pLoopPlot->isMountain() && !pLoopPlot->IsNaturalWonder() && pLoopPlot->getOwner() == getOwner())
@@ -14053,10 +14425,19 @@ bool CvCity::CanRangeStrikeNow() const
 	PlayerTypes eActivePlayer = GC.getGame().getActivePlayer();
 	int iGameTurn = GC.getGame().getGameTurn();
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+		{
+#else
 	for(int iDX = -iRange; iDX <= iRange; iDX++)
 	{
 		for(int iDY = -iRange; iDY <= iRange; iDY++)
 		{
+#endif // AUI_HEXSPACE_DX_LOOPS
 			CvPlot* pTargetPlot = plotXY(iX, iY, iDX, iDY);
 			bool bCanRangeStrike = true;
 
@@ -14444,15 +14825,34 @@ void CvCity::DoNearbyEnemy()
 		return;
 
 	int iSearchRange = GC.getCITY_ATTACK_RANGE();
+#ifndef AUI_HEXSPACE_DX_LOOPS
 	CvPlot* pBestPlot = NULL;
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 	bool bFoundEnemy = false;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pLoopPlot;
+	for (int iDY = -iSearchRange; iDY <= iSearchRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iSearchRange - FASTMAX(0, iDY);
+		for (iDX = -iSearchRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iSearchRange - MAX(0, iDY);
+		for (iDX = -iSearchRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -(iSearchRange); iDX <= iSearchRange && !pBestPlot; iDX++)
 	{
 		for(int iDY = -(iSearchRange); iDY <= iSearchRange && !pBestPlot; iDY++)
 		{
 			CvPlot* pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iSearchRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{

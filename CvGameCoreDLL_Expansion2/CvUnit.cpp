@@ -62,6 +62,10 @@
 // Come back to this
 #include "LintFree.h"
 
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+#include "cvStopWatch.h"
+#endif // AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+
 namespace FSerialization
 {
 std::set<CvUnit*> unitsToCheck;
@@ -1126,9 +1130,15 @@ void CvUnit::convert(CvUnit* pUnit, bool bIsUpgrade)
 	}
 
 	setLevel(pUnit->getLevel());
+#ifdef AUI_FAST_COMP
+	int iOldModifier = FASTMAX(1, 100 + GET_PLAYER(pUnit->getOwner()).getLevelExperienceModifier());
+	int iOurModifier = FASTMAX(1, 100 + GET_PLAYER(getOwner()).getLevelExperienceModifier());
+	setExperience(FASTMAX(0, (pUnit->getExperience() * iOurModifier) / iOldModifier));
+#else
 	int iOldModifier = std::max(1, 100 + GET_PLAYER(pUnit->getOwner()).getLevelExperienceModifier());
 	int iOurModifier = std::max(1, 100 + GET_PLAYER(getOwner()).getLevelExperienceModifier());
 	setExperience(std::max(0, (pUnit->getExperience() * iOurModifier) / iOldModifier));
+#endif // AUI_FAST_COMP
 
 	setName(pUnit->getNameNoDesc());
 	setLeaderUnitType(pUnit->getLeaderUnitType());
@@ -1284,6 +1294,21 @@ void CvUnit::kill(bool bDelay, PlayerTypes ePlayer /*= NO_PLAYER*/)
 				}
 			}
 		}
+	}
+
+	if (pkScriptSystem) 
+	{
+		CvLuaArgsHandle args;
+		args->Push(((int)getOwner()));
+		args->Push(GetID());
+		args->Push(getUnitType());
+		args->Push(getX());
+		args->Push(getY());
+		args->Push(bDelay);
+		args->Push(ePlayer);
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "UnitPrekill", args.get(), bResult);
 	}
 
 	if(bDelay)
@@ -2443,11 +2468,28 @@ bool CvUnit::willRevealByMove(const CvPlot& plot) const
 	int iVisRange = visibilityRange();
 	TeamTypes eTeam = getTeam();
 	int iRange = iVisRange + 1;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pLoopPlot;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(plot.getX(), plot.getY(), iDX, iDY);
+#else
 	for(int i = -iRange; i <= iRange; ++i)
 	{
 		for(int j = -iRange; j <= iRange; ++j)
 		{
 			CvPlot* pLoopPlot = ::plotXYWithRangeCheck(plot.getX(), plot.getY(), i, j, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(NULL != pLoopPlot)
 			{
 				if(!pLoopPlot->isRevealed(eTeam) && plot.canSeePlot(pLoopPlot, eTeam, iVisRange, NO_DIRECTION))
@@ -3037,11 +3079,27 @@ bool CvUnit::jumpToNearestValidPlotWithinRange(int iRange)
 	iBestValue = INT_MAX;
 	pBestPlot = NULL;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -iRange; iDX <= iRange; iDX++)
 	{
 		for(int iDY = -iRange; iDY <= iRange; iDY++)
 		{
 			pLoopPlot	= plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -3060,7 +3118,11 @@ bool CvUnit::jumpToNearestValidPlotWithinRange(int iRange)
 								{
 									if(pLoopPlot->isRevealed(getTeam()))
 									{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+										iValue = (hexDistance(iDX, iDY) * 2);
+#else
 										iValue = (plotDistance(getX(), getY(), pLoopPlot->getX(), pLoopPlot->getY()) * 2);
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 
 										if(pLoopPlot->area() != area())
 										{
@@ -3606,6 +3668,27 @@ bool CvUnit::canLoad(const CvPlot& targetPlot) const
 				{
 					return true;
 				}
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem)
+				{
+					CvLuaArgsHandle args;
+					args->Push(getOwner());
+					args->Push(GetID());
+					args->Push(targetPlot.getX());
+					args->Push(targetPlot.getY());
+
+					// Attempt to execute the game events.
+					// Will return false if there are no registered listeners.
+					bool bResult = false;
+					if (LuaSupport::CallTestAny(pkScriptSystem, "CanLoadAt", args.get(), bResult))
+					{
+						// Check the result.
+						if (bResult == true) {
+							return true;
+						}
+					}
+				}
 			}
 		}
 	}
@@ -3924,7 +4007,11 @@ int CvUnit::GetCaptureChance(CvUnit *pEnemy)
 			{
 				int iMyCombat = m_pUnitInfo->GetCombat();
 				int iComputedChance = GC.getCOMBAT_CAPTURE_MIN_CHANCE() + (int)(((float)iMyCombat / (float)iTheirCombat) * GC.getCOMBAT_CAPTURE_RATIO_MULTIPLIER());
+#ifdef AUI_FAST_COMP
+				iRtnValue = FASTMIN(GC.getCOMBAT_CAPTURE_MAX_CHANCE(), iComputedChance);
+#else
 				iRtnValue = min(GC.getCOMBAT_CAPTURE_MAX_CHANCE(), iComputedChance);
+#endif // AUI_FAST_COMP
 			}
 		}
 	}
@@ -4012,11 +4099,28 @@ bool CvUnit::canEmbark(const CvPlot* pPlot) const
 	// search the water plots around this plot to see if any are vacant
 	int iRange = 1;
 	bool bOpenPlot = false;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iX;
+	CvPlot* pEvalPlot;
+	for (int iY = -iRange; iY <= iRange; iY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iY);
+		for (iX = -iRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iY);
+		for (iX = -iRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pEvalPlot = plotXY(pPlot->getX(), pPlot->getY(), iX, iY);
+#else
 	for(int iX = -iRange; iX <= iRange; iX++)
 	{
 		for(int iY = -iRange; iY <= iRange; iY++)
 		{
 			CvPlot* pEvalPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iX, iY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(!pEvalPlot)
 			{
 				continue;
@@ -4033,12 +4137,19 @@ bool CvUnit::canEmbark(const CvPlot* pPlot) const
 				bOpenPlot = true;
 
 				// get out of the loop
+#ifdef AUI_HEXSPACE_DX_LOOPS
+				goto LoopEnd;
+#else
 				iX = iRange + 1;
 				iY = iRange + 1;
+#endif // AUI_HEXSPACE_DX_LOOPS
 			}
 		}
 	}
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	LoopEnd:
+#endif // AUI_HEXSPACE_DX_LOOPS
 	return bOpenPlot;
 }
 
@@ -4074,11 +4185,28 @@ bool CvUnit::canDisembark(const CvPlot* pPlot) const
 	// search the land plots around this plot to see if any can be moved into
 	int iRange = 1;
 	bool bOpenPlot = false;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iX;
+	CvPlot* pEvalPlot;
+	for (int iY = -iRange; iY <= iRange; iY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iY);
+		for (iX = -iRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iY);
+		for (iX = -iRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pEvalPlot = plotXY(pPlot->getX(), pPlot->getY(), iX, iY);
+#else
 	for(int iX = -iRange; iX <= iRange; iX++)
 	{
 		for(int iY = -iRange; iY <= iRange; iY++)
 		{
 			CvPlot* pEvalPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iX, iY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(!pEvalPlot)
 			{
 				continue;
@@ -4094,17 +4222,24 @@ bool CvUnit::canDisembark(const CvPlot* pPlot) const
 				bOpenPlot = true;
 
 				// get out of the loop
+#ifdef AUI_HEXSPACE_DX_LOOPS
+				goto LoopEnd;
+#else
 				iX = iRange + 1;
 				iY = iRange + 1;
+#endif // AUI_HEXSPACE_DX_LOOPS
 			}
 		}
 	}
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	LoopEnd:
+#endif // AUI_HEXSPACE_DX_LOOPS
 	return bOpenPlot;
 }
 
 //	--------------------------------------------------------------------------------
-bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, bool bOverrideEmbarkedCheck) const
+bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, bool bOverrideEmbarkedCheck /* = false */, bool bIsDestination /* = false */) const
 {
 	VALIDATE_OBJECT
 	if(isEmbarked() && !bOverrideEmbarkedCheck)
@@ -4142,13 +4277,13 @@ bool CvUnit::canEmbarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, b
 		return false;
 	}
 
-	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_EMBARKED);
+	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_EMBARKED | ((bIsDestination)?MOVEFLAG_DESTINATION:0));
 }
 
 //	--------------------------------------------------------------------------------
-bool CvUnit::canDisembarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, bool bOverrideEmbarkedCheck) const
+bool CvUnit::canDisembarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot, bool bOverrideEmbarkedCheck /* = false */, bool bIsDestination /* = false */) const
 {
-	//this version is useful if the unit is not actually next to the plot yet -KS
+	// This version is useful if the unit is not actually next to the plot yet -KS
 
 	VALIDATE_OBJECT
 	if(getDomainType() != DOMAIN_LAND)
@@ -4176,11 +4311,11 @@ bool CvUnit::canDisembarkOnto(const CvPlot& originPlot, const CvPlot& targetPlot
 		return false;
 	}
 
-	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_UNEMBARKED);
+	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_UNEMBARKED | ((bIsDestination)?MOVEFLAG_DESTINATION:0));
 }
 
 //	--------------------------------------------------------------------------------
-bool CvUnit::canDisembarkOnto(const CvPlot& targetPlot) const
+bool CvUnit::canDisembarkOnto(const CvPlot& targetPlot, bool bIsDestination /* = false */) const
 {
 	VALIDATE_OBJECT
 	if(getDomainType() != DOMAIN_LAND)
@@ -4208,7 +4343,7 @@ bool CvUnit::canDisembarkOnto(const CvPlot& targetPlot) const
 		return false;
 	}
 
-	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_UNEMBARKED);
+	return canMoveInto(targetPlot, MOVEFLAG_PRETEND_UNEMBARKED | ((bIsDestination)?MOVEFLAG_DESTINATION:0));
 }
 
 //	--------------------------------------------------------------------------------
@@ -4737,7 +4872,11 @@ bool CvUnit::canSentry(const CvPlot* pPlot) const
 
 
 //	--------------------------------------------------------------------------------
+#ifdef AUI_UNIT_HEALRATE_ASSUME_EXTRA_HEALRATE_FROM_UNIT
+int CvUnit::healRate(const CvPlot* pPlot, const bool bAssumeHealRateFromUnits, const int iAssumeHealRateFromUnits) const
+#else
 int CvUnit::healRate(const CvPlot* pPlot) const
+#endif 
 {
 	VALIDATE_OBJECT
 	// Boats can only heal in friendly territory
@@ -4790,6 +4929,56 @@ int CvUnit::healRate(const CvPlot* pPlot) const
 	}
 
 	// Heal from units
+#ifdef AUI_UNIT_HEALRATE_ASSUME_EXTRA_HEALRATE_FROM_UNIT
+	int iBestHealFromUnits = iAssumeHealRateFromUnits;
+	if (!bAssumeHealRateFromUnits)
+	{
+		pUnitNode = pPlot->headUnitNode();
+		while (pUnitNode != NULL)
+		{
+			pLoopUnit = ::getUnit(*pUnitNode);
+			pUnitNode = pPlot->nextUnitNode(pUnitNode);
+
+			if (pLoopUnit && pLoopUnit->getTeam() == getTeam())
+			{
+				int iHeal = pLoopUnit->getSameTileHeal();
+
+				if (iHeal > iBestHealFromUnits)
+				{
+					iBestHealFromUnits = iHeal;
+				}
+			}
+		}
+		for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+		{
+			pLoopPlot = plotDirection(pPlot->getX(), pPlot->getY(), ((DirectionTypes)iI));
+
+			if (pLoopPlot != NULL)
+			{
+				if (pLoopPlot->area() == pPlot->area())
+				{
+					pUnitNode = pLoopPlot->headUnitNode();
+
+					while (pUnitNode != NULL)
+					{
+						pLoopUnit = ::getUnit(*pUnitNode);
+						pUnitNode = pLoopPlot->nextUnitNode(pUnitNode);
+
+						if (pLoopUnit && pLoopUnit->getTeam() == getTeam())
+						{
+							int iHeal = pLoopUnit->getAdjacentTileHeal();
+
+							if (iHeal > iBestHealFromUnits)
+							{
+								iBestHealFromUnits = iHeal;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+#else
 	int iBestHealFromUnits = 0;
 	pUnitNode = pPlot->headUnitNode();
 	while(pUnitNode != NULL)
@@ -4835,6 +5024,7 @@ int CvUnit::healRate(const CvPlot* pPlot) const
 			}
 		}
 	}
+#endif // AUI_UNIT_HEALRATE_ASSUME_EXTRA_HEALRATE_FROM_UNIT
 	iExtraHeal += iBestHealFromUnits;
 
 	// Heal from territory ownership (friendly, enemy, etc.)
@@ -5212,11 +5402,27 @@ bool CvUnit::isNukeVictim(const CvPlot* pPlot, TeamTypes eTeam) const
 
 	int iBlastRadius = /*2*/ GC.getNUKE_BLAST_RADIUS();
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+	for (iDY = -iBlastRadius; iDY <= iBlastRadius; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iBlastRadius - FASTMAX(0, iDY);
+		for (iDX = -iBlastRadius - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iBlastRadius - MAX(0, iDY);
+		for (iDX = -iBlastRadius - MIN(0, iDY); iX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 	for(iDX = -(iBlastRadius); iDX <= iBlastRadius; iDX++)
 	{
 		for(iDY = -(iBlastRadius); iDY <= iBlastRadius; iDY++)
 		{
 			pLoopPlot	= plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iDX, iDY, iBlastRadius);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -5316,8 +5522,53 @@ bool CvUnit::canParadrop(const CvPlot* pPlot, bool bOnlyTestVisibility) const
 			return false;
 		}
 
-		if(!pPlot->IsFriendlyTerritory(getOwner()))
+		if(pPlot->IsFriendlyTerritory(getOwner()))
 		{
+			// We're in friendly territory, call the event to see if we CAN'T start from here anyway
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) 
+			{
+				CvLuaArgsHandle args;
+				args->Push(((int)getOwner()));
+				args->Push(GetID());
+				args->Push(pPlot->getX());
+				args->Push(pPlot->getY());
+
+				// Attempt to execute the game events.
+				// Will return false if there are no registered listeners.
+				bool bResult = false;
+				if (LuaSupport::CallTestAll(pkScriptSystem, "CannotParadropFrom", args.get(), bResult))
+				{
+					if (bResult == true)
+					{
+						return false;
+					}
+				}
+			}
+		}
+		else
+		{
+			// We're not in friendly territory, call the event to see if we CAN start from here anyway
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem) {
+				CvLuaArgsHandle args;
+				args->Push(((int)getOwner()));
+				args->Push(GetID());
+				args->Push(pPlot->getX());
+				args->Push(pPlot->getY());
+
+				// Attempt to execute the game events.
+				// Will return false if there are no registered listeners.
+				bool bResult = false;
+				if (LuaSupport::CallTestAny(pkScriptSystem, "CanParadropFrom", args.get(), bResult))
+				{
+					if (bResult == true)
+					{
+						return true;
+					}
+				}
+			}
+
 			return false;
 		}
 	}
@@ -5327,7 +5578,11 @@ bool CvUnit::canParadrop(const CvPlot* pPlot, bool bOnlyTestVisibility) const
 
 
 //	--------------------------------------------------------------------------------
+#ifdef AUI_ASTAR_PARADROP
+bool CvUnit::canParadropAt(const CvPlot* pPlot, int iX, int iY, bool bIgnoreUnits) const
+#else
 bool CvUnit::canParadropAt(const CvPlot* pPlot, int iX, int iY) const
+#endif // AUI_ASTAR_PARADROP
 {
 	VALIDATE_OBJECT
 	if(!canParadrop(pPlot, false))
@@ -5346,7 +5601,11 @@ bool CvUnit::canParadropAt(const CvPlot* pPlot, int iX, int iY) const
 		return false;
 	}
 
+#ifdef AUI_ASTAR_PARADROP
+	if (!canMoveInto(*pTargetPlot, MOVEFLAG_DESTINATION | (bIgnoreUnits ? MOVEFLAG_IGNORE_STACKING : 0)))
+#else
 	if(!canMoveInto(*pTargetPlot, MOVEFLAG_DESTINATION))
+#endif // AUI_ASTAR_PARADROP
 	{
 		return false;
 	}
@@ -5378,7 +5637,7 @@ bool CvUnit::paradrop(int iX, int iY)
 	changeMoves(-(GC.getMOVE_DENOMINATOR() / 2));
 	setMadeAttack(true);
 
-
+	CvPlot* fromPlot = plot();
 	//JON: CHECK FOR INTERCEPTION HERE
 
 	//play paradrop animation
@@ -5388,6 +5647,21 @@ bool CvUnit::paradrop(int iX, int iY)
 		gDLL->GameplayUnitParadrop(pDllUnit.get());
 	}
 	setXY(pPlot->getX(), pPlot->getY(), true, true, false);
+
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem)
+	{
+		CvLuaArgsHandle args;
+		args->Push(((int)getOwner()));
+		args->Push(GetID());
+		args->Push(fromPlot->getX());
+		args->Push(fromPlot->getY());
+		args->Push(pPlot->getX());
+		args->Push(pPlot->getY());
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "ParadropAt", args.get(), bResult);
+	}
 
 	return true;
 }
@@ -5998,7 +6272,11 @@ int CvUnit::getExoticGoodsGoldAmount()
 
 		int iExtraGold = GC.getEXOTIC_GOODS_GOLD_MAX() - GC.getEXOTIC_GOODS_GOLD_MIN();
 		iValue = GC.getEXOTIC_GOODS_GOLD_MIN() + (int)(iExtraGold * fDistanceFactor);
+#ifdef AUI_FAST_COMP
+		iValue = FASTMIN(iValue, GC.getEXOTIC_GOODS_GOLD_MAX());
+#else
 		iValue = MIN(iValue, GC.getEXOTIC_GOODS_GOLD_MAX());
+#endif // AUI_FAST_COMP
 	}
 	return iValue;
 }
@@ -6013,7 +6291,11 @@ int CvUnit::getExoticGoodsXPAmount()
 
 		int iExtraXP = GC.getEXOTIC_GOODS_XP_MAX() - GC.getEXOTIC_GOODS_XP_MIN();
 		iValue = GC.getEXOTIC_GOODS_XP_MIN() + (int)(iExtraXP * fDistanceFactor);
+#ifdef AUI_FAST_COMP
+		iValue = FASTMIN(iValue, GC.getEXOTIC_GOODS_XP_MAX());
+#else
 		iValue = MIN(iValue, GC.getEXOTIC_GOODS_XP_MAX());
+#endif // AUI_FAST_COMP
 	}
 	return iValue;
 }
@@ -6110,6 +6392,31 @@ bool CvUnit::canRebaseAt(const CvPlot* pPlot, int iX, int iY) const
 			bCityToRebase = true;
 		}
 
+		if (!bCityToRebase)
+		{
+			ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+			if (pkScriptSystem)
+			{
+				CvLuaArgsHandle args;
+				args->Push(getOwner());
+				args->Push(GetID());
+				args->Push(iX);
+				args->Push(iY);
+
+				// Attempt to execute the game events.
+				// Will return false if there are no registered listeners.
+				bool bResult = false;
+				if (LuaSupport::CallTestAny(pkScriptSystem, "CanRebaseInCity", args.get(), bResult))
+				{
+					// Check the result.
+					if (bResult == true)
+					{
+						bCityToRebase = true;
+					}
+				}
+			}
+		}
+
 		int iUnitsThere = pToPlot->countNumAirUnits(getTeam());
 		if (iUnitsThere >= pToPlot->getPlotCity()->GetMaxAirUnits())
 		{
@@ -6143,6 +6450,28 @@ bool CvUnit::canRebaseAt(const CvPlot* pPlot, int iX, int iY) const
 	// No City or Unit at the target to rebase to
 	if(!bCityToRebase && !bUnitToRebase)
 	{
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem) 
+		{
+			CvLuaArgsHandle args;
+			args->Push(getOwner());
+			args->Push(GetID());
+			args->Push(iX);
+			args->Push(iY);
+
+			// Attempt to execute the game events.
+			// Will return false if there are no registered listeners.
+			bool bResult = false;
+			if (LuaSupport::CallTestAny(pkScriptSystem, "CanRebaseTo", args.get(), bResult))
+			{
+				// Check the result.
+				if (bResult == true)
+				{
+					return true;
+				}
+			}
+		}
+
 		return false;
 	}
 
@@ -6171,7 +6500,7 @@ bool CvUnit::rebase(int iX, int iY)
 
 	bool bShow = true;
 	// Do the rebase first to keep the visualization in sequence
-	if(plot()->isVisibleToWatchingHuman() || pTargetPlot->isVisibleToWatchingHuman())
+	if ((plot()->isVisibleToWatchingHuman() || pTargetPlot->isVisibleToWatchingHuman()) && !CvPreGame::quickMovement())
 	{
 		SpecialUnitTypes eSpecialUnitPlane = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_FIGHTER");
 		if(getSpecialUnitType() == eSpecialUnitPlane)
@@ -6183,6 +6512,19 @@ bool CvUnit::rebase(int iX, int iY)
 			gDLL->GameplayUnitRebased(pDllUnit.get(), pDllOldPlot.get(), pDllTargetPlot.get());
 			bShow = false;		// Tell the setXY to not bother showing the move
 		}
+	}
+
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem)
+	{
+		CvLuaArgsHandle args;
+		args->Push(getOwner());
+		args->Push(GetID());
+		args->Push(iX);
+		args->Push(iY);
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "RebaseTo", args.get(), bResult);
 	}
 
 	setXY(pTargetPlot->getX(), pTargetPlot->getY(), false, bShow, false);
@@ -6415,7 +6757,11 @@ bool CvUnit::pillage()
 		}
 		else
 		{
+#ifdef AUI_FAST_COMP
+			int iHealAmount = FASTMIN(getDamage(), GC.getPILLAGE_HEAL_AMOUNT());
+#else
 			int iHealAmount = min(getDamage(), GC.getPILLAGE_HEAL_AMOUNT());
+#endif // AUI_FAST_COMP
 			changeDamage(-iHealAmount);
 		}
 	}
@@ -6636,6 +6982,25 @@ bool CvUnit::CanFoundReligion(const CvPlot* pPlot) const
 	if(pReligions->HasCreatedReligion(getOwner()))
 	{
 		return false;
+	}
+
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem) 
+	{
+		CvLuaArgsHandle args;
+		args->Push(getOwner());
+		args->Push(pCity->GetID());
+
+		// Attempt to execute the game events.
+		// Will return false if there are no registered listeners.
+		bool bResult = false;
+		if (LuaSupport::CallTestAll(pkScriptSystem, "PlayerCanFoundReligion", args.get(), bResult))
+		{
+			if (bResult == false) 
+			{
+				return false;
+			}
+		}
 	}
 
 	if (pReligions->GetAvailableFounderBeliefs().size() < 1 || pReligions->GetAvailableFollowerBeliefs().size() < 1)
@@ -7212,7 +7577,11 @@ int CvUnit::getDiscoverAmount()
 			if (pPlayer->GetGreatScientistBeakerMod() != 0)
 			{
 				iValue += (iValue * pPlayer->GetGreatScientistBeakerMod()) / 100;
+#ifdef AUI_FAST_COMP
+				iValue = FASTMAX(iValue, 0); // Cannot be negative
+#else
 				iValue = MAX(iValue, 0); // Cannot be negative
+#endif // AUI_FAST_COMP
 			}
 
 			// Modify based on game speed
@@ -7362,7 +7731,11 @@ int CvUnit::getMaxHurryProduction(CvCity* pCity) const
 	iProduction *= GC.getGame().getGameSpeedInfo().getUnitHurryPercent();
 	iProduction /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, iProduction);
+#else
 	return std::max(0, iProduction);
+#endif // AUI_FAST_COMP
 }
 
 
@@ -7381,9 +7754,15 @@ int CvUnit::getHurryProduction(const CvPlot* pPlot) const
 
 	iProduction = getMaxHurryProduction(pCity);
 
+#ifdef AUI_FAST_COMP
+	iProduction = FASTMIN(pCity->productionLeft(), iProduction);
+
+	return FASTMAX(0, iProduction);
+#else
 	iProduction = std::min(pCity->productionLeft(), iProduction);
 
 	return std::max(0, iProduction);
+#endif // AUI_FAST_COMP
 }
 
 
@@ -7518,7 +7897,11 @@ int CvUnit::getTradeGold(const CvPlot* /*pPlot*/) const
 	iGold *= (100 + GetTradeMissionGoldModifier());
 	iGold /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, iGold);
+#else
 	return std::max(0, iGold);
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -7995,11 +8378,27 @@ void CvUnit::PerformCultureBomb(int iRadius)
 	// Change ownership of nearby plots
 	int iBombRange = iRadius;
 	CvPlot* pLoopPlot;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iBombRange; iDY <= iBombRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iBombRange - FASTMAX(0, iDY);
+		for (iDX = -iBombRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iBombRange - MAX(0, iDY);
+		for (iDX = -iBombRange - MIN(0, iDY); iX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int i = -iBombRange; i <= iBombRange; ++i)
 	{
 		for(int j = -iBombRange; j <= iBombRange; ++j)
 		{
 			pLoopPlot = ::plotXYWithRangeCheck(getX(), getY(), i, j, iBombRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot == NULL)
 				continue;
@@ -8760,6 +9159,18 @@ void CvUnit::promote(PromotionTypes ePromotion, int iLeaderUnitId)
 	else
 	{
 		setHasPromotion(ePromotion, true);
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem)
+		{
+			CvLuaArgsHandle args;
+			args->Push(((int)getOwner()));
+			args->Push(GetID());
+			args->Push(ePromotion);
+
+			bool bResult;
+			LuaSupport::CallHook(pkScriptSystem, "UnitPromoted", args.get(), bResult);
+		}
 	}
 
 	testPromotionReady();
@@ -8917,7 +9328,11 @@ bool CvUnit::giveExperience()
 int CvUnit::getStackExperienceToGive(int iNumUnits) const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return (getUnitInfo().GetLeaderExperience() * (100 + FASTMIN(50, (iNumUnits - 1) * GC.getWARLORD_EXTRA_EXPERIENCE_PER_UNIT_PERCENT()))) / 100;
+#else
 	return (getUnitInfo().GetLeaderExperience() * (100 + std::min(50, (iNumUnits - 1) * GC.getWARLORD_EXTRA_EXPERIENCE_PER_UNIT_PERCENT()))) / 100;
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -9007,6 +9422,21 @@ bool CvUnit::CanUpgradeRightNow(bool bOnlyTestVisible) const
 				return false;
 			}
 		}
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem)
+		{
+			CvLuaArgsHandle args;
+			args->Push(((int)getOwner()));
+			args->Push(GetID());
+
+			bool bResult = false;
+			if (LuaSupport::CallTestAll(pkScriptSystem, "CanHaveAnyUpgrade", args.get(), bResult)) {
+				if (bResult == false) {
+					return false;
+				}
+			}
+		}
 	}
 
 	return true;
@@ -9031,6 +9461,26 @@ UnitTypes CvUnit::GetUpgradeUnitType() const
 			if(m_pUnitInfo->GetUpgradeUnitClass(iI))
 			{
 				eUpgradeUnitType = (UnitTypes) kCiv.getCivilizationUnits(iI);
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem) 
+				{
+					CvLuaArgsHandle args;
+					args->Push(((int)getOwner()));
+					args->Push(GetID());
+					args->Push(iI);
+					args->Push(eUpgradeUnitType);
+
+					bool bResult = false;
+					if (LuaSupport::CallTestAll(pkScriptSystem, "CanHaveUpgrade", args.get(), bResult)) 
+					{
+						if (bResult == false) 
+						{
+							continue;
+						}
+					}
+				}
+
 				break;
 			}
 		}
@@ -9061,7 +9511,11 @@ int CvUnit::upgradePrice(UnitTypes eUnit) const
 
 	CvPlayerAI& kPlayer = GET_PLAYER(getOwner());
 
+#ifdef AUI_FAST_COMP
+	iPrice += (FASTMAX(0, (kPlayer.getProductionNeeded(eUnit) - kPlayer.getProductionNeeded(getUnitType()))) * /*2*/ GC.getUNIT_UPGRADE_COST_PER_PRODUCTION());
+#else
 	iPrice += (std::max(0, (kPlayer.getProductionNeeded(eUnit) - kPlayer.getProductionNeeded(getUnitType()))) * /*2*/ GC.getUNIT_UPGRADE_COST_PER_PRODUCTION());
+#endif // AUI_FAST_COMP
 
 	// Upgrades for later units are more expensive
 	const TechTypes eTech = (TechTypes) pkUnitInfo->GetPrereqAndTech();
@@ -9081,7 +9535,11 @@ int CvUnit::upgradePrice(UnitTypes eUnit) const
 		iPrice *= GC.getGame().getHandicapInfo().getAIUnitUpgradePercent();
 		iPrice /= 100;
 
+#ifdef AUI_FAST_COMP
+		iPrice *= FASTMAX(0, ((GC.getGame().getHandicapInfo().getAIPerEraModifier() * GET_TEAM(getTeam()).GetCurrentEra()) + 100));
+#else
 		iPrice *= std::max(0, ((GC.getGame().getHandicapInfo().getAIPerEraModifier() * GET_TEAM(getTeam()).GetCurrentEra()) + 100));
+#endif // AUI_FAST_COMP
 		iPrice /= 100;
 	}
 
@@ -9127,6 +9585,19 @@ CvUnit* CvUnit::DoUpgrade()
 		{
 			auto_ptr<ICvUnit1> pDllNewUnit = GC.WrapUnitPointer(pNewUnit);
 			DLLUI->selectUnit(pDllNewUnit.get(), true, false, false);
+		}
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem) 
+		{
+			CvLuaArgsHandle args;
+			args->Push(((int)getOwner()));
+			args->Push(GetID());
+			args->Push(pNewUnit->GetID());
+			args->Push(false); // bGoodyHut
+
+			bool bResult;
+			LuaSupport::CallHook(pkScriptSystem, "UnitUpgraded", args.get(), bResult);
 		}
 
 		pNewUnit->convert(this, true);
@@ -9410,7 +9881,11 @@ int CvUnit::maxMoves() const
 int CvUnit::movesLeft() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getMoves());
+#else
 	return std::max(0, getMoves());
+#endif // AUI_FAST_COMP
 }
 
 
@@ -9437,6 +9912,18 @@ int CvUnit::GetRange() const
 	return (m_pUnitInfo->GetRange() + m_iExtraRange);
 }
 
+#ifdef AUI_UNIT_RANGE_PLUS_MOVE
+//AMS: Special property to get unit range+ move possibility.
+int CvUnit::GetRangePlusMoveToshot() const
+{
+	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return ((getDomainType() == DOMAIN_AIR) ? GetRange() : FASTMAX(GetRange(), 1) + baseMoves() - 1 - getMustSetUpToRangedAttackCount());
+#else
+	return ((getDomainType() == DOMAIN_AIR) ? GetRange() : MAX(GetRange(), 1) + baseMoves() - 1 - getMustSetUpToRangedAttackCount());
+#endif // AUI_FAST_COMP
+}
+#endif // AUI_UNIT_RANGE_PLUS_MOVE
 
 //	--------------------------------------------------------------------------------
 int CvUnit::GetNukeDamageLevel() const
@@ -9535,12 +10022,20 @@ int CvUnit::workRate(bool bMax, BuildTypes /*eBuild*/) const
 
 	CvPlayerAI& kPlayer = GET_PLAYER(getOwner());
 
+#ifdef AUI_FAST_COMP
+	iRate *= FASTMAX(0, (kPlayer.getWorkerSpeedModifier() + kPlayer.GetPlayerTraits()->GetWorkerSpeedModifier() + 100));
+#else
 	iRate *= std::max(0, (kPlayer.getWorkerSpeedModifier() + kPlayer.GetPlayerTraits()->GetWorkerSpeedModifier() + 100));
+#endif // AUI_FAST_COMP
 	iRate /= 100;
 
 	if(!kPlayer.isHuman() && !kPlayer.IsAITeammateOfHuman() && !kPlayer.isBarbarian())
 	{
+#ifdef AUI_FAST_COMP
+		iRate *= FASTMAX(0, (GC.getGame().getHandicapInfo().getAIWorkRateModifier() + 100));
+#else
 		iRate *= std::max(0, (GC.getGame().getHandicapInfo().getAIWorkRateModifier() + 100));
+#endif // AUI_FAST_COMP
 		iRate /= 100;
 	}
 
@@ -9806,7 +10301,11 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
 		}
 	}
 
+#ifdef AUI_FAST_COMP
+	iPenalty = FASTMAX(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
+#else
 	iPenalty = max(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
+#endif // AUI_FAST_COMP
 	return iPenalty;
 }
 
@@ -9820,7 +10319,11 @@ int CvUnit::GetUnhappinessCombatPenalty() const
 	if (kPlayer.IsEmpireUnhappy())
 	{
 		iPenalty = (-1 * kPlayer.GetExcessHappiness()) * GC.getVERY_UNHAPPY_COMBAT_PENALTY_PER_UNHAPPY();
+#ifdef AUI_FAST_COMP
+		iPenalty = FASTMAX(iPenalty, GC.getVERY_UNHAPPY_MAX_COMBAT_PENALTY());
+#else
 		iPenalty = max(iPenalty, GC.getVERY_UNHAPPY_MAX_COMBAT_PENALTY());
+#endif // AUI_FAST_COMP
 	}
 
 	return iPenalty;
@@ -10279,7 +10782,11 @@ int CvUnit::GetMaxAttackStrength(const CvPlot* pFromPlot, const CvPlot* pToPlot,
 
 	iCombat = GetBaseCombatStrength(bIsEmbarkedAttackingLand) * (iModifier + 100);
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iCombat);
+#else
 	return std::max(1, iCombat);
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -10404,7 +10911,11 @@ int CvUnit::GetMaxDefenseStrength(const CvPlot* pInPlot, const CvUnit* pAttacker
 		}
 	}
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iCombat);
+#else
 	return std::max(1, iCombat);
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -10720,7 +11231,11 @@ int CvUnit::GetMaxRangedCombatStrength(const CvUnit* pOtherUnit, const CvCity* p
 
 	iCombat = (iStr * (iModifier + 100));
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iCombat);
+#else
 	return std::max(1, iCombat);
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -10839,9 +11354,13 @@ int CvUnit::GetAirCombatDamage(const CvUnit* pDefender, CvCity* pCity, bool bInc
 	// Bring it back out of hundreds
 	iAttackerDamage /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iAttackerDamage);
+#else
 	iAttackerDamage = max(1,iAttackerDamage);
 
 	return iAttackerDamage;
+#endif // AUI_FAST_COMP
 }
 
 
@@ -10946,9 +11465,13 @@ int CvUnit::GetRangeCombatDamage(const CvUnit* pDefender, CvCity* pCity, bool bI
 	// Bring it back out of hundreds
 	iAttackerDamage /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iAttackerDamage);
+#else
 	iAttackerDamage = max(1,iAttackerDamage);
 
 	return iAttackerDamage;
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -11008,9 +11531,13 @@ int CvUnit::GetAirStrikeDefenseDamage(const CvUnit* pAttacker, bool bIncludeRand
 	// Bring it back out of hundreds
 	iDefenderDamage /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iDefenderDamage);
+#else
 	iDefenderDamage = max(1,iDefenderDamage);
 
 	return iDefenderDamage;
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -11212,9 +11739,13 @@ int CvUnit::GetInterceptionDamage(const CvUnit* pAttacker, bool bIncludeRand) co
 	// Bring it back out of hundreds
 	iInterceptorDamage /= 100;
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(1, iInterceptorDamage);
+#else
 	iInterceptorDamage = max(1,iInterceptorDamage);
 
 	return iInterceptorDamage;
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -11372,7 +11903,11 @@ int CvUnit::maxXPValue() const
 
 	if(isBarbarian())
 	{
+#ifdef AUI_FAST_COMP
+		iMaxValue = FASTMIN(iMaxValue, GC.getBARBARIAN_MAX_XP_VALUE());
+#else
 		iMaxValue = std::min(iMaxValue, GC.getBARBARIAN_MAX_XP_VALUE());
+#endif // AUI_FAST_COMP
 	}
 
 	return iMaxValue;
@@ -11383,7 +11918,11 @@ int CvUnit::maxXPValue() const
 int CvUnit::firstStrikes() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getExtraFirstStrikes());
+#else
 	return std::max(0, getExtraFirstStrikes());
+#endif // AUI_FAST_COMP
 }
 
 
@@ -11391,7 +11930,11 @@ int CvUnit::firstStrikes() const
 int CvUnit::chanceFirstStrikes() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getExtraChanceFirstStrikes());
+#else
 	return std::max(0, getExtraChanceFirstStrikes());
+#endif // AUI_FAST_COMP
 }
 
 
@@ -11898,7 +12441,11 @@ int CvUnit::getNoRevealMapCount() const
 int CvUnit::maxInterceptionProbability() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getExtraIntercept());
+#else
 	return std::max(0, getExtraIntercept());
+#endif // AUI_FAST_COMP
 }
 
 
@@ -11921,7 +12468,11 @@ int CvUnit::currInterceptionProbability() const
 int CvUnit::evasionProbability() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getExtraEvasion());
+#else
 	return std::max(0, getExtraEvasion());
+#endif // AUI_FAST_COMP
 }
 
 
@@ -11929,7 +12480,11 @@ int CvUnit::evasionProbability() const
 int CvUnit::withdrawalProbability() const
 {
 	VALIDATE_OBJECT
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, getExtraWithdrawal());
+#else
 	return std::max(0, getExtraWithdrawal());
+#endif // AUI_FAST_COMP
 }
 
 //	--------------------------------------------------------------------------------
@@ -12516,7 +13071,11 @@ int CvUnit::cargoSpaceAvailable(SpecialUnitTypes eSpecialCargo, DomainTypes eDom
 		}
 	}
 
+#ifdef AUI_FAST_COMP
+	return FASTMAX(0, (cargoSpace() - getCargo()));
+#else
 	return std::max(0, (cargoSpace() - getCargo()));
+#endif // AUI_FAST_COMP
 }
 
 
@@ -13384,11 +13943,28 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 
 	// if there is an enemy city nearby, alert any scripts to this
 	int iAttackRange = GC.getCITY_ATTACK_RANGE();
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pTargetPlot;
+	for (int iDY = -iAttackRange; iDY <= iAttackRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iAttackRange - FASTMAX(0, iDY);
+		for (iDX = -iAttackRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iAttackRange - MAX(0, iDY);
+		for (iDX = -iAttackRange - MIN(0, iDY); iX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pTargetPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iDX = -iAttackRange; iDX <= iAttackRange; iDX++)
 	{
 		for(int iDY = -iAttackRange; iDY <= iAttackRange; iDY++)
 		{
 			CvPlot* pTargetPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iAttackRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(pTargetPlot && pTargetPlot->isCity())
 			{
 				if(isEnemy(pTargetPlot->getTeam()))
@@ -13632,11 +14208,59 @@ int CvUnit::getDamage() const
 
 
 //	--------------------------------------------------------------------------------
-void CvUnit::setDamage(int iNewValue, PlayerTypes ePlayer, float fAdditionalTextDelay, CvString* pAppendText)
+/**
+    Shows the damage delta text.
+
+    @param	iDelta					Delta of the damage, meaning a negative value is LESS damage.
+    @param [in]	pkPlot				The plot to show the text at.
+    @param	fAdditionalTextDelay	The additional text delay.
+    @param	pAppendText				The text to append or NULL.
+ */
+void CvUnit::ShowDamageDeltaText(int iDelta, CvPlot* pkPlot, float fAdditionalTextDelay /* = 0.f */, const CvString* pAppendText /* = NULL */)
+{
+	if (pkPlot)
+	{
+		if(pkPlot->GetActiveFogOfWarMode() == FOGOFWARMODE_OFF)
+		{
+			float fDelay = 0.0f + fAdditionalTextDelay;
+			CvString text;
+			if(iDelta <= 0)
+			{
+				text.Format("[COLOR_GREEN]+%d", -iDelta);
+				fDelay = GC.getPOST_COMBAT_TEXT_DELAY() * 2;
+			}
+			else
+			{
+				text.Format("[COLOR_RED]%d", -iDelta);
+			}
+			if(pAppendText != NULL)
+			{
+				text += " ";
+				text += *pAppendText;
+			}
+			text += "[ENDCOLOR]";
+
+			DLLUI->AddPopupText(pkPlot->getX(), pkPlot->getY(), text.c_str(), fDelay);
+		}
+	}
+}
+
+
+//	--------------------------------------------------------------------------------
+/**
+    Sets the damage.
+
+    @param	iNewValue				New damage value
+    @param	ePlayer					The player doing the damage, can be NO_PLAYER.
+    @param	fAdditionalTextDelay	The additional text delay.  If < 0, then no popup text is shown
+    @param [in]	pAppendText 	If non-null, the text to append to the popup text.
+
+    @return	The difference in the damage.
+ */
+int CvUnit::setDamage(int iNewValue, PlayerTypes ePlayer, float fAdditionalTextDelay, const CvString* pAppendText)
 {
 	VALIDATE_OBJECT
 	int iOldValue;
-	float fDelay = 0.0f + fAdditionalTextDelay;
 
 	iOldValue = getDamage();
 
@@ -13646,6 +14270,7 @@ void CvUnit::setDamage(int iNewValue, PlayerTypes ePlayer, float fAdditionalText
 	}
 
 	m_iDamage = range(iNewValue, 0, GetMaxHitPoints());
+	int iDiff = m_iDamage - iOldValue;
 
 	CvAssertMsg(GetCurrHitPoints() >= 0, "currHitPoints() is expected to be non-negative (invalid Index)");
 
@@ -13677,60 +14302,10 @@ void CvUnit::setDamage(int iNewValue, PlayerTypes ePlayer, float fAdditionalText
 		auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(this));
 		gDLL->GameplayUnitSetDamage(pDllUnit.get(), m_iDamage, iOldValue);
 
-
-		// send the popup text if the player can see this plot
-		if(plot()->GetActiveFogOfWarMode() == FOGOFWARMODE_OFF)
+		if(!IsDead() && !isSuicide() && 
+			fAdditionalTextDelay >= 0.f)		// A negative delay signifies that the caller does not want automatic popup text.
 		{
-			if(!IsDead())
-			{
-				CvString text;
-				iNewValue = MIN(GC.getMAX_HIT_POINTS(),iNewValue);
-				int iDiff = iOldValue - iNewValue;
-				if(iNewValue < iOldValue)
-				{
-					text.Format("[COLOR_GREEN]+%d", iDiff);
-					fDelay = GC.getPOST_COMBAT_TEXT_DELAY() * 2;
-				}
-				else
-				{
-					text.Format("[COLOR_RED]%d", iDiff);
-				}
-				if(pAppendText != NULL)
-				{
-					text += " ";
-					text += *pAppendText;
-				}
-				text += "[ENDCOLOR]";
-
-				int iX = m_iX;
-				int iY = m_iY;
-
-				// Where do we display this text? - put it where the unit is moving TO if it's this unit's turn
-				if(GET_PLAYER(getOwner()).isTurnActive())
-				{
-					const MissionData* pkMissionData = GetHeadMissionData();
-					if(pkMissionData != NULL)
-					{
-						if(pkMissionData->eMissionType == CvTypes::getMISSION_MOVE_TO())
-						{
-							int iTempX = pkMissionData->iData1;
-							int iTempY = pkMissionData->iData2;
-
-							CvPlot* pPlot = GC.getMap().plot(iTempX, iTempY);
-
-							// No enemies in our destination, and it's not a city OR it's a city we own
-							if(pPlot->getNumVisibleEnemyDefenders(this) == 0 && (!pPlot->isCity() || pPlot->getPlotCity()->getOwner() == getOwner()))
-							{
-								iX = iTempX;
-								iY = iTempY;
-							}
-						}
-					}
-				}
-
-				if (!isSuicide())	// Show the HP lost, expect if it is a suicide unit (missisle, etc.)
-					DLLUI->AddPopupText(iX, iY, text.c_str(), fDelay);
-			}
+			ShowDamageDeltaText(iDiff, plot(), fAdditionalTextDelay, pAppendText);
 		}
 	}
 
@@ -13769,14 +14344,26 @@ void CvUnit::setDamage(int iNewValue, PlayerTypes ePlayer, float fAdditionalText
 			GET_PLAYER(ePlayer).DoUnitKilledCombat(getOwner(), getUnitType());
 		}
 	}
+
+	return iDiff;
 }
 
+//    -------------------------------------------------------------------------------- 
+/**
+	Change the damage by a delta. 
+	Damage is measured as an integer percent, from 100 (full health) to 0 (dead)
 
-//	--------------------------------------------------------------------------------
-void CvUnit::changeDamage(int iChange, PlayerTypes ePlayer, float fAdditionalTextDelay, CvString* pAppendText)
+    @param	iChange					Delta added to the current damage.
+    @param	ePlayer					The player doing the damage, can be NO_PLAYER
+    @param	fAdditionalTextDelay	The additional text delay.  If < 0, no popup text is shown.
+    @param [in]	pAppendText 		If non-null, the text to append to the popup.
+
+    @return	the final delta change to the units damage.
+ */
+int CvUnit::changeDamage(int iChange, PlayerTypes ePlayer, float fAdditionalTextDelay, const CvString* pAppendText)
 {
-	VALIDATE_OBJECT
-	setDamage((getDamage() + iChange), ePlayer, fAdditionalTextDelay, pAppendText);
+	VALIDATE_OBJECT;
+	return setDamage((getDamage() + iChange), ePlayer, fAdditionalTextDelay, pAppendText);
 }
 
 
@@ -13867,7 +14454,11 @@ bool CvUnit::IsInFriendlyTerritory() const
 bool CvUnit::IsUnderEnemyRangedAttack() const
 {
 	PlayerTypes eLoopPlayer;
+#ifdef AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
+	int iTotalDamage = AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE;
+#else
 	int iTotalDamage = 0;
+#endif // AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
 
 	for(int iPlayerLoop = 0; iPlayerLoop < MAX_CIV_PLAYERS; iPlayerLoop++)
 	{
@@ -13883,7 +14474,15 @@ bool CvUnit::IsUnderEnemyRangedAttack() const
 				{
 					if(pLoopCity->canRangeStrikeAt(getX(), getY()))
 					{
+#ifdef AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
+						iTotalDamage += pLoopCity->rangeCombatDamage(this, NULL, false);
+						if (iTotalDamage >= healRate(plot()) || GetCurrHitPoints() - iTotalDamage <= 0)
+						{
+							return true;
+						}
+#else
 						return true;
+#endif // AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
 					}
 				}
 
@@ -13899,6 +14498,23 @@ bool CvUnit::IsUnderEnemyRangedAttack() const
 
 						if(pLoopUnit->IsCanAttackRanged())
 						{
+#ifdef AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_OVERLOAD
+							// Can we fire at the target?
+							if (pLoopUnit->canEverRangeStrikeAt(getX(), getY()))
+							{
+								// Will we do any damage
+								int iExpectedDamage = pLoopUnit->GetRangeCombatDamage(this, NULL, false);
+								iTotalDamage += iExpectedDamage;
+#ifdef AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
+								if (iTotalDamage >= healRate(plot()) || GetCurrHitPoints() - iTotalDamage <= 0)
+#else
+								if (iTotalDamage > healRate(plot()))
+#endif // AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
+								{
+									return true;
+								}
+							}
+#else
 							// Are we in range?
 							if(plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), getX(), getY()) <= pLoopUnit->GetRange())
 							{
@@ -13908,12 +14524,17 @@ bool CvUnit::IsUnderEnemyRangedAttack() const
 									// Will we do any damage
 									int iExpectedDamage = pLoopUnit->GetRangeCombatDamage(this, NULL, false);
 									iTotalDamage += iExpectedDamage;
+#ifdef AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
+									if (iTotalDamage >= healRate(plot()))
+#else
 									if (iTotalDamage > healRate(plot()))
+#endif // AUI_UNIT_FIX_UNDER_ENEMY_RANGED_ATTACK_HEALRATE
 									{
 										return true;
 									}
 								}
 							}
+#endif // AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_OVERLOAD
 						}
 					}
 				}
@@ -13940,7 +14561,11 @@ void CvUnit::setExperience(int iNewValue, int iMax)
 	{
 		int iExperienceChange = iNewValue - getExperience();
 
+#ifdef AUI_FAST_COMP
+		m_iExperience = FASTMIN(((iMax == -1) ? INT_MAX : iMax), iNewValue);
+#else
 		m_iExperience = std::min(((iMax == -1) ? INT_MAX : iMax), iNewValue);
+#endif // AUI_FAST_COMP
 		CvAssert(getExperience() >= 0);
 
 		if(getOwner() == GC.getGame().getActivePlayer())
@@ -14069,7 +14694,11 @@ void CvUnit::changeExperience(int iChange, int iMax, bool bFromCombat, bool bInB
 			}
 			else
 			{
+#ifdef AUI_FAST_COMP
+				int iModdedChange = FASTMIN(iMax - m_iExperience, iChange);
+#else
 				int iModdedChange = min(iMax - m_iExperience, iChange);
+#endif // AUI_FAST_COMP
 				if(iModdedChange > 0)
 				{
 					if(getDomainType() == DOMAIN_SEA)
@@ -14086,7 +14715,11 @@ void CvUnit::changeExperience(int iChange, int iMax, bool bFromCombat, bool bInB
 
 		if(getExperiencePercent() != 0)
 		{
+#ifdef AUI_FAST_COMP
+			iUnitExperience *= FASTMAX(0, 100 + getExperiencePercent());
+#else
 			iUnitExperience *= std::max(0, 100 + getExperiencePercent());
+#endif // AUI_FAST_COMP
 			iUnitExperience /= 100;
 		}
 	}
@@ -15232,6 +15865,15 @@ void CvUnit::changeExtraRoughDefensePercent(int iChange)
 	}
 }
 
+#ifdef AUI_UNIT_EXTRA_ATTACKS_GETTER
+//	--------------------------------------------------------------------------------
+int CvUnit::getNumAttacks()
+{
+	VALIDATE_OBJECT
+		return m_iNumAttacks;
+}
+#endif // AUI_UNIT_EXTRA_ATTACKS_GETTER
+
 //	--------------------------------------------------------------------------------
 void CvUnit::changeExtraAttacks(int iChange)
 {
@@ -15258,11 +15900,27 @@ bool CvUnit::IsNearEnemyCitadel(int& iCitadelDamage)
 	int iDamage;
 
 	// Look around this Unit to see if there's an adjacent Citadel
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iCitadelRange; iDY <= iCitadelRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iCitadelRange - FASTMAX(0, iDY);
+		for (iDX = -iCitadelRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iCitadelRange - MAX(0, iDY);
+		for (iDX = -iCitadelRange - MIN(0, iDY); iX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iX = -iCitadelRange; iX <= iCitadelRange; iX++)
 	{
 		for(int iY = -iCitadelRange; iY <= iCitadelRange; iY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iCitadelRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -15304,11 +15962,27 @@ bool CvUnit::IsNearGreatGeneral() const
 	CvUnit* pLoopUnit;
 
 	// Look around this Unit to see if there's a Great General nearby
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	for (int iDY = -iGreatGeneralRange; iDY <= iGreatGeneralRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iGreatGeneralRange - FASTMAX(0, iDY);
+		for (iDX = -iGreatGeneralRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iGreatGeneralRange - MAX(0, iDY);
+		for (iDX = -iGreatGeneralRange - MIN(0, iDY); iX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iDX, iDY);
+#else
 	for(int iX = -iGreatGeneralRange; iX <= iGreatGeneralRange; iX++)
 	{
 		for(int iY = -iGreatGeneralRange; iY <= iGreatGeneralRange; iY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iGreatGeneralRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -15436,11 +16110,27 @@ int CvUnit::GetReverseGreatGeneralModifier()const
 	CvUnit* pLoopUnit;
 
 	// Look around this Unit to see if there's a Great General nearby
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iX;
+	for (int iY = -iGreatGeneralRange; iY <= iGreatGeneralRange; iY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iGreatGeneralRange - FASTMAX(0, iY);
+		for (iX = -iGreatGeneralRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iGreatGeneralRange - MAX(0, iY);
+		for (iX = -iGreatGeneralRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iX, iY);
+#else
 	for(int iX = -iGreatGeneralRange; iX <= iGreatGeneralRange; iX++)
 	{
 		for(int iY = -iGreatGeneralRange; iY <= iGreatGeneralRange; iY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iGreatGeneralRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -15466,7 +16156,11 @@ int CvUnit::GetReverseGreatGeneralModifier()const
 								{
 									// Within range?
 									int iRange = pLoopUnit->getNearbyEnemyCombatRange();
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+									if (hexDistance(iX, iY) <= iRange)
+#else
 									if(plotDistance(getX(), getY(), pLoopPlot->getX(), pLoopPlot->getY()) <= iRange)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 									{
 										return iMod;
 									}
@@ -15496,11 +16190,27 @@ int CvUnit::GetNearbyImprovementModifier()const
 		CvPlot* pLoopPlot;
 
 		// Look around this Unit to see if there's an improvement nearby
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iX;
+		for (int iY = -iImprovementRange; iY <= iImprovementRange; iY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iImprovementRange - FASTMAX(0, iY);
+			for (iX = -iImprovementRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iImprovementRange - MAX(0, iY);
+			for (iX = -iImprovementRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				// No need for range check because loops are set up properly
+				pLoopPlot = plotXY(getX(), getY(), iX, iY);
+#else
 		for(int iX = -iImprovementRange; iX <= iImprovementRange; iX++)
 		{
 			for(int iY = -iImprovementRange; iY <= iImprovementRange; iY++)
 			{
 				pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iImprovementRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 				if(pLoopPlot != NULL)
 				{
@@ -15675,11 +16385,27 @@ bool CvUnit::IsNearSapper(const CvCity* pTargetCity) const
 	CvUnit* pLoopUnit;
 
 	// Look around this Unit to see if there's a Sapper nearby
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iX;
+	for (int iY = -iSapperRange; iY <= iSapperRange; iY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iSapperRange - FASTMAX(0, iY);
+		for (iX = -iSapperRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iSapperRange - MAX(0, iY);
+		for (iX = -iSapperRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pLoopPlot = plotXY(getX(), getY(), iX, iY);
+#else
 	for(int iX = -iSapperRange; iX <= iSapperRange; iX++)
 	{
 		for(int iY = -iSapperRange; iY <= iSapperRange; iY++)
 		{
 			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iSapperRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 			if(pLoopPlot != NULL)
 			{
@@ -16999,6 +17725,24 @@ bool CvUnit::canAcquirePromotion(PromotionTypes ePromotion) const
 		return false;
 	}
 
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem) 
+	{
+		CvLuaArgsHandle args;
+		args->Push(((int)getOwner()));
+		args->Push(GetID());
+		args->Push(ePromotion);
+
+		bool bResult = false;
+		if (LuaSupport::CallTestAll(pkScriptSystem, "CanHavePromotion", args.get(), bResult))
+		{
+			if (bResult == false) 
+			{
+				return false;
+			}
+		}
+	}
+
 	return true;
 }
 
@@ -17305,7 +18049,11 @@ int CvUnit::getSubUnitsAlive(int iDamage) const
 	}
 	else
 	{
+#ifdef AUI_FAST_COMP
+		return FASTMAX(1, (((getUnitInfo().GetGroupSize() * (GetMaxHitPoints() - iDamage)) + (GetMaxHitPoints() / ((getUnitInfo().GetGroupSize() * 2) + 1))) / GetMaxHitPoints()));
+#else
 		return std::max(1, (((getUnitInfo().GetGroupSize() * (GetMaxHitPoints() - iDamage)) + (GetMaxHitPoints() / ((getUnitInfo().GetGroupSize() * 2) + 1))) / GetMaxHitPoints()));
+#endif // AUI_FAST_COMP
 	}
 }
 
@@ -17384,8 +18132,8 @@ bool CvUnit::CanSwapWithUnitHere(CvPlot& swapPlot) const
 								continue;
 							}
 
-							// Make sure units are on the same team
-							if(pLoopUnit && pLoopUnit->getTeam() == getTeam())
+							// Make sure units belong to the same player
+							if(pLoopUnit && pLoopUnit->getOwner() == getOwner())
 							{
 								if(AreUnitsOfSameType(*pLoopUnit))
 								{
@@ -17742,7 +18490,69 @@ bool CvUnit::canRangeStrike() const
 	return true;
 }
 
+#ifdef AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_FROM_PLOT
+//AMS: Same as original canEverRangeStrikeAt but with plot as parameter
+bool CvUnit::canEverRangeStrikeAtFromPlot(int iX, int iY, CvPlot* sourcePlot) const
+{
+	VALIDATE_OBJECT
+	CvPlot* pSourcePlot = sourcePlot;
+	CvPlot* pTargetPlot = GC.getMap().plot(iX, iY);
+
+	// Plot null?
+	if (NULL == pTargetPlot)
+	{
+		return false;
+	}
+
+	// Plot not visible?
+	if (!pTargetPlot->isVisible(getTeam()))
+	{
+		return false;
+	}
+
+	// Can only bombard in domain? (used for Subs' torpedo attack)
+	if (getUnitInfo().IsRangeAttackOnlyInDomain())
+	{
+		if (!pTargetPlot->isValidDomainForAction(*this))
+		{
+			return false;
+		}
+
+		// preventing submarines from shooting into lakes.
+		if (pSourcePlot->getArea() != pTargetPlot->getArea())
+		{
+			return false;
+		}
+	}
+
+	// In Range?
+	if (plotDistance(pSourcePlot->getX(), pSourcePlot->getY(), pTargetPlot->getX(), pTargetPlot->getY()) > GetRange())
+	{
+		return false;
+	}
+
+	// Ignores LoS or can see the plot directly?
+	if (!IsRangeAttackIgnoreLOS() && getDomainType() != DOMAIN_AIR)
+	{
+		if (!pSourcePlot->canSeePlot(pTargetPlot, getTeam(), GetRange(), getFacingDirection(true)))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+#endif // AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_FROM_PLOT
+
 //	--------------------------------------------------------------------------------
+#ifdef AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_OVERLOAD
+//AMS: Original funtion now is an overload
+bool CvUnit::canEverRangeStrikeAt(int iX, int iY) const
+{
+	VALIDATE_OBJECT
+	return canEverRangeStrikeAtFromPlot(iX, iY, plot());
+}
+#else
 bool CvUnit::canEverRangeStrikeAt(int iX, int iY) const
 {
 	CvPlot* pSourcePlot = plot();
@@ -17792,6 +18602,7 @@ bool CvUnit::canEverRangeStrikeAt(int iX, int iY) const
 
 	return true;
 }
+#endif // AUI_UNIT_CAN_EVER_RANGE_STRIKE_AT_OVERLOAD
 
 //	--------------------------------------------------------------------------------
 bool CvUnit::canRangeStrikeAt(int iX, int iY, bool bNeedWar, bool bNoncombatAllowed) const
@@ -17878,6 +18689,261 @@ bool CvUnit::canRangeStrikeAt(int iX, int iY, bool bNeedWar, bool bNoncombatAllo
 
 	return true;
 }
+
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+// AMS: Unit can move and ranged attack with movements left.
+bool CvUnit::canMoveAndRangedStrike(int iX, int iY)
+{
+	VALIDATE_OBJECT
+	// If unit can already strike without moving is always true
+	if (canEverRangeStrikeAt(iX, iY))
+	{
+		return true;
+	}
+
+	if (isBarbarian() && plot()->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
+	{
+		return false;
+	}
+
+	// We only compute if distance is reasonable (ignore roads).
+	if (GetRangePlusMoveToshot() < plotDistance(getX(), getY(), iX, iY))
+	{
+		return false;
+	}
+
+	FFastVector<CvPlot*> movePlotTest;
+	CvPlot* plotTarget = GC.getMap().plotCheckInvalid(iX, iY);
+	if (plotTarget)
+	{
+		GetMovablePlotListOpt(movePlotTest, plotTarget, true);
+	}
+
+	return movePlotTest.size() > 0;
+}
+
+//AMS: Optimized function to evaluate free plots for move and fire.
+void CvUnit::GetMovablePlotListOpt(FFastVector<CvPlot*>& plotData, CvPlot* pTarget, bool bExitOnFound, int iWithinTurns, CvPlot* pFromPlot) const
+{
+	if (pFromPlot == NULL)
+	{
+		AI_PERF_FORMAT("AI-perf-MoveAndShoot.csv", ("Turn Range %d Tile Search for %s (%d), %s, Turn %03d, %s", iWithinTurns, getUnitInfo().GetDescription(), GetID(), (bExitOnFound ? "Heuristic" : "Full"), GC.getGame().getElapsedGameTurns(), GET_PLAYER(m_eOwner).getCivilizationShortDescription()));
+	}
+	CvAStarNode* pNode;
+	CvPlot* pLoopPlot;
+	int iDX, iDY;
+	bool bIsParthian = false;
+	if (pFromPlot == NULL)
+	{
+		pFromPlot = plot();
+		GC.GetTacticalAnalysisMapFinder().SetData(this);
+	}
+	else
+	{
+		GC.getIgnoreUnitsPathFinder().SetData(this);
+		bIsParthian = true;
+	}
+	if (iWithinTurns == 0)
+	{
+		int xMin, xMax, yMin, yMax;
+		if (isRanged())
+		{
+#ifdef AUI_FAST_COMP
+			const int xVariance = FASTMAX(abs((pFromPlot->getX() - pTarget->getX()) / 2), baseMoves() - 1);
+			const int yVariance = FASTMAX(abs((pFromPlot->getY() - pTarget->getY()) / 2), baseMoves() - 1);
+			xMin = FASTMIN(pFromPlot->getX(), pTarget->getX()) - yVariance;
+			xMax = FASTMAX(pFromPlot->getX(), pTarget->getX()) + yVariance; 
+			yMin = FASTMIN(pFromPlot->getY(), pTarget->getY()) - xVariance;
+			yMax = FASTMAX(pFromPlot->getY(), pTarget->getY()) + xVariance;
+#else
+			const int xVariance = MAX(abs((getX() - pTarget->getX()) / 2), 1);
+			const int yVariance = MAX(abs((getY() - pTarget->getY()) / 2), 1);
+			xMin = MIN(getX(), pTarget->getX()) - yVariance;
+			xMax = MAX(getX(), pTarget->getX()) + yVariance + 1;
+			yMin = MIN(getY(), pTarget->getY()) - xVariance;
+			yMax = MAX(getY(), pTarget->getY()) + xVariance + 1;
+#endif // AUI_FAST_COMP
+		}
+		else
+		{
+			xMin = xMax = pTarget->getX();
+			yMin = yMax = pTarget->getY();
+		}
+
+		for (iDX = xMin; iDX <= xMax; iDX++)
+		{
+			for (iDY = yMin; iDY <= yMax; iDY++)
+			{
+				if (GC.getMap().isPlot(iDX, iDY))
+				{
+					pLoopPlot = GC.getMap().plotCheckInvalid(iDX, iDY);
+
+					// Check is empty plot not in current data set
+					if (pLoopPlot && !(bIsParthian && pLoopPlot->getNumTimesInList(plotData, true) == 0))
+					{
+						pNode = NULL;
+						// Can we attack the target from the plot?
+						if (!isRanged())
+						{
+							// Run pathfinder to see if we can get to plot with movement left
+							if (bIsParthian)
+							{
+								if (GC.getIgnoreUnitsPathFinder().GeneratePath(pFromPlot->getX(), pFromPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY(), MOVE_UNITS_IGNORE_DANGER | MOVE_UNITS_THROUGH_ENEMY | MOVE_IGNORE_STACKING, true /*bReuse*/))
+								{
+									pNode = GC.getIgnoreUnitsPathFinder().GetLastNode();
+								}
+							}
+							else if (GC.GetTacticalAnalysisMapFinder().GeneratePath(pFromPlot->getX(), pFromPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY(), MOVE_UNITS_IGNORE_DANGER | MOVE_UNITS_THROUGH_ENEMY | MOVE_IGNORE_STACKING, bExitOnFound /*bReuse*/))
+							{
+								pNode = GC.GetTacticalAnalysisMapFinder().GetLastNode();
+							}
+							if (pNode)
+							{
+								if (pNode->m_iData2 == 1)
+								{
+									plotData.push_back(pLoopPlot);
+
+									if (bExitOnFound)
+									{
+										return;
+									}
+								}
+							}
+						}
+						else if (canEverRangeStrikeAtFromPlot(pTarget->getX(), pTarget->getY(), pLoopPlot))
+						{
+							// Run pathfinder to see if we can get to plot with movement left
+							if (bIsParthian)
+							{
+								if (GC.getIgnoreUnitsPathFinder().GeneratePath(pFromPlot->getX(), pFromPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY(), MOVE_UNITS_IGNORE_DANGER, true /*bReuse*/))
+								{
+									pNode = GC.getIgnoreUnitsPathFinder().GetLastNode();
+								}
+							}
+							else if (GC.GetTacticalAnalysisMapFinder().GeneratePath(pFromPlot->getX(), pFromPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY(), MOVE_UNITS_IGNORE_DANGER, bExitOnFound /*bReuse*/))
+							{
+								pNode = GC.GetTacticalAnalysisMapFinder().GetLastNode();
+							}
+							if (pNode)
+							{
+								if (pNode->m_iData2 == 1 && pNode->m_iData1 > getMustSetUpToRangedAttackCount())
+								{
+									plotData.push_back(pLoopPlot);
+
+									if (bExitOnFound)
+									{
+										return;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// Delnar: Not implementing anything larger for now, AI turns would take forever
+	else if (iWithinTurns == 1)
+	{
+		int iMaxDX;
+#ifdef AUI_FAST_COMP
+		int iRange = FASTMIN((getMoves() + GC.getMOVE_DENOMINATOR() - 1) / GC.getMOVE_DENOMINATOR(), baseMoves());
+#else
+		int iRange = MIN((getMoves() + GC.getMOVE_DENOMINATOR() - 1) / GC.getMOVE_DENOMINATOR(), baseMoves());
+#endif // AUI_FAST_COMP
+		for (iDY = -iRange; iDY <= iRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iDY);
+			for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iDY);
+			for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				pLoopPlot = plotXY(pFromPlot->getX(), pFromPlot->getY(), iDX, iDY);
+				if (pLoopPlot && pLoopPlot != pTarget)
+				{
+					// Run pathfinder to see if we can get to plot with movement left
+					pNode = NULL;
+					if (GC.GetTacticalAnalysisMapFinder().GeneratePath(pFromPlot->getX(), pFromPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY(), MOVE_UNITS_IGNORE_DANGER, bExitOnFound /*bReuse*/))
+					{
+						pNode = GC.GetTacticalAnalysisMapFinder().GetLastNode();
+					}
+					if (pNode)
+					{
+						if (pNode->m_iData2 == 1)
+						{
+							GetMovablePlotListOpt(plotData, pTarget, bExitOnFound, 0, pLoopPlot);
+
+							if (bExitOnFound && plotData.size() > 0)
+							{
+								return;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+#endif // AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+
+#ifdef AUI_UNIT_DO_AITYPE_FLIP
+bool CvUnit::DoSingleUnitAITypeFlip(UnitAITypes eUnitAIType, bool bRevert, bool bForceOff)
+{
+	if (bRevert)
+	{
+		if (AI_getUnitAIType() != eUnitAIType && getUnitInfo().GetUnitAIType(eUnitAIType))
+		{
+			AI_setUnitAIType(eUnitAIType);
+			if (GC.getLogging() && GC.getAILogging())
+			{
+				CvString strLogString;
+				strLogString.Format("Assigning new unit AI (%d) to %s, X: %d, Y: %d", (int)eUnitAIType, getName().GetCString(), getX(), getY());
+				GET_PLAYER(getOwner()).GetHomelandAI()->LogHomelandMessage(strLogString);
+			}
+			return true;
+		}
+	}
+	else
+	{
+		if (AI_getUnitAIType() == eUnitAIType)
+		{
+			if (getUnitInfo().GetDefaultUnitAIType() != eUnitAIType)
+			{
+				AI_setUnitAIType((UnitAITypes)getUnitInfo().GetDefaultUnitAIType());
+				if (GC.getLogging() && GC.getAILogging())
+				{
+					CvString strLogString;
+					strLogString.Format("Reverting to default unit AI for %s, X: %d, Y: %d", getName().GetCString(), getX(), getY());
+					GET_PLAYER(getOwner()).GetHomelandAI()->LogHomelandMessage(strLogString);
+				}
+				return true;
+			}
+			else if (bForceOff)
+			{
+				for (int iI = 0; iI < NUM_UNITAI_TYPES; iI++)
+				{
+					if (getUnitInfo().GetUnitAIType((UnitAITypes)iI) && eUnitAIType != (UnitAITypes)iI)
+					{
+						AI_setUnitAIType((UnitAITypes)iI);
+						if (GC.getLogging() && GC.getAILogging())
+						{
+							CvString strLogString;
+							strLogString.Format("Assigning new unit AI (%d) to %s, X: %d, Y: %d", iI, getName().GetCString(), getX(), getY());
+							GET_PLAYER(getOwner()).GetHomelandAI()->LogHomelandMessage(strLogString);
+						}
+						return true;
+					}
+				}
+			}
+		}
+	}
+
+	return false;
+}
+#endif // AUI_UNIT_DO_AITYPE_FLIP
 
 //	--------------------------------------------------------------------------------
 /// Can this Unit air sweep to eliminate interceptors?
@@ -18393,11 +19459,28 @@ bool CvUnit::SentryAlert() const
 	{
 		CvUnit* pEnemyUnit;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iX;
+		CvPlot* pPlot;
+		for (int iY = -iRange; iY <= iRange; iY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iY);
+			for (iX = -iRange - FASTMIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iY);
+			for (iX = -iRange - MIN(0, iY); iX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				// No need for range check because loops are set up properly
+				pPlot = plotXY(getX(), getY(), iX, iY);
+#else
 		for(int iX = -iRange; iX <= iRange; ++iX)
 		{
 			for(int iY = -iRange; iY <= iRange; ++iY)
 			{
 				CvPlot* pPlot = ::plotXYWithRangeCheck(getX(), getY(), iX, iY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 				if(NULL != pPlot)
 				{
 					// because canSeePlot() adds one to the range internally
@@ -18660,7 +19743,8 @@ bool CvUnit::UnitAttack(int iX, int iY, int iFlags, int iSteps)
 		return false;
 	}
 
-	if(isHuman() && getOwner() == GC.getGame().getActivePlayer())
+	// Test if this attack requires war to be declared first
+	if(isHuman() && getOwner() == GC.getGame().getActivePlayer() && pDestPlot->isVisible(getTeam()))
 	{
 		TeamTypes eRivalTeam = GetDeclareWarMove(*pDestPlot);
 
@@ -20205,6 +21289,737 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		return 0;
 	}
 
+#ifdef AUI_UNIT_PROMOTION_USE_DOUBLES
+	double dValue = 0;
+	double dTemp;
+	int iExtra;
+	int iI;
+
+	// Get flavor info we can use
+	CvFlavorManager* pFlavorMgr = GET_PLAYER(m_eOwner).GetFlavorManager();
+	int iFlavorOffense = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE"));
+	int iFlavorDefense = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_DEFENSE"));
+	int iFlavorRanged = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RANGED"));
+	int iFlavorRecon = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RECON"));
+	int iFlavorMobile = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_MOBILE"));
+	int iFlavorNaval = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
+	int iFlavorAir = pFlavorMgr->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_AIR"));
+
+	// If we are damaged, insta heal is the way to go
+	if(pkPromotionInfo->IsInstaHeal())
+	{
+#ifdef AUI_UNIT_PROMOTION_FIX_INSTAHEAL_ONLY_UNDER_THREAT
+		// Less than half health and under threat?
+		if (getDamage() > (GetMaxHitPoints() / 2) && GET_PLAYER(getOwner()).IsPlotUnderImmediateThreat(*plot()))
+#else
+		// Less than half health?
+		if (getDamage() > (GetMaxHitPoints() / 2))
+#endif // AUI_UNIT_PROMOTION_FIX_INSTAHEAL_ONLY_UNDER_THREAT
+		{
+			dValue += 1000;   // Enough to lock this one up
+		}
+	}
+
+	dTemp = (double)pkPromotionInfo->GetOpenAttackPercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraOpenAttackPercent();
+		dTemp *= (100 + iExtra * 2);
+		dTemp /= 100.0;
+		if(noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorOffense * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetOpenDefensePercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraOpenDefensePercent() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		if(noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorDefense * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetRoughAttackPercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraRoughAttackPercent();
+		dTemp *= (100 + iExtra * 2);
+		dTemp /= 100.0;
+		if(!noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorOffense * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetRoughDefensePercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraRoughDefensePercent() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		if(!noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorDefense * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetOpenRangedAttackMod();
+	if(dTemp != 0 && isRanged())
+	{
+		iExtra = getExtraOpenRangedAttackMod();
+		dTemp *= (100 + iExtra * 2);
+		dTemp /= 100.0;
+		if(noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorRanged * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetRoughRangedAttackMod();
+	if(dTemp != 0 && isRanged())
+	{
+		iExtra = getExtraRoughRangedAttackMod() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		if(!noDefensiveBonus())
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorRanged * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetVisibilityChange();
+	if((AI_getUnitAIType() == UNITAI_EXPLORE_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_EXPLORE))
+	{
+		dValue += dTemp * (50 + iFlavorRecon * 3);
+	}
+	else
+	{
+		dValue += dTemp * (10 + iFlavorRecon * 2);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetCityAttackPercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraCityAttackPercent();
+		dTemp *= (100 + iExtra * 2);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorOffense * 2;
+		if(isRanged())
+		{
+			dValue += iFlavorRanged * 2;
+		}
+	}
+
+	dTemp = (double)pkPromotionInfo->GetCityDefensePercent();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraCityDefensePercent();
+		dTemp *= (100 + iExtra * 2);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorDefense * 2;
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_CITY_DEFENSE
+		if (isRanged())
+		{
+			dValue += iFlavorRanged * 2;
+		}
+#else
+		if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+		        (AI_getUnitAIType() == UNITAI_COUNTER))
+		{
+			dValue *= 2;
+		}
+#endif // AUI_UNIT_PROMOTION_TWEAKED_CITY_DEFENSE
+	}
+
+	dTemp = (double)pkPromotionInfo->GetAttackFortifiedMod();
+	if(dTemp != 0 && isRanged())
+	{
+		iExtra = getExtraAttackFortifiedMod() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + (iFlavorOffense * iFlavorRanged) * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetEnemyHealChange();
+	if((AI_getUnitAIType() == UNITAI_PARADROP) ||
+	        (AI_getUnitAIType() == UNITAI_PIRATE_SEA))
+	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		dValue += dTemp * (50 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
+		fValue += fTemp * (50 + iFlavorOffense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+	}
+	else
+	{
+		dValue += dTemp * (10 + iFlavorOffense * 2);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetNeutralHealChange();
+	if((AI_getUnitAIType() == UNITAI_EXPLORE) ||
+	        (AI_getUnitAIType() == UNITAI_EXPLORE_SEA))
+	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		dValue += dTemp * (40 + iFlavorRecon * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
+		dValue += dTemp * (40 + iFlavorRecon * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+	}
+	else
+	{
+		dValue += dTemp * (10 + iFlavorRecon * 2);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetFriendlyHealChange();
+	if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+	        (AI_getUnitAIType() == UNITAI_COUNTER))
+	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		dValue += dTemp * (20 + iFlavorDefense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
+		dValue += dTemp * (20 + iFlavorDefense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+	}
+	else
+	{
+		dValue += dTemp * (10 + iFlavorDefense * 2);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetAdjacentTileHealChange();
+	if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+	        (AI_getUnitAIType() == UNITAI_COUNTER))
+	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		dValue += dTemp * (20 + iFlavorDefense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
+		fValue += fTemp * (40 + iFlavorDefense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+	}
+	else
+	{
+		dValue += dTemp * (10 + iFlavorDefense * 2);
+	}
+
+	if(pkPromotionInfo->IsAmphib())
+	{
+		if((AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_ATTACK))
+		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+			dValue += 40 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS;
+#else
+			fValue += 40 + iFlavorOffense * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+		}
+		else
+		{
+			dValue += 10 + iFlavorOffense * 2;
+		}
+	}
+
+	if(pkPromotionInfo->IsRiver())
+	{
+		if((AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_ATTACK))
+		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+			dValue += 40 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS;
+#else
+			fValue += 40 + iFlavorOffense * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+		}
+		else
+		{
+			dValue += 10 + iFlavorOffense * 2;
+		}
+	}
+
+	dTemp = (double)pkPromotionInfo->GetRangedDefenseMod();
+	if(dTemp != 0)
+	{
+		iExtra = getExtraRangedDefenseModifier() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		// likely not a ranged unit
+		if((AI_getUnitAIType() == UNITAI_DEFENSE) || (AI_getUnitAIType() == UNITAI_COUNTER) || (AI_getUnitAIType() == UNITAI_ATTACK))
+		{
+			dTemp *= 2;
+		}
+		// a slow unit
+		if (maxMoves() / GC.getMOVE_DENOMINATOR() <= 2)
+		{
+			dTemp *= 2;
+		}
+		dValue += dTemp + iFlavorDefense * 2;
+	}
+
+	if(pkPromotionInfo->IsRangeAttackIgnoreLOS() && isRanged())
+	{
+		dValue += 75 + iFlavorRanged * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetAttackWoundedMod();
+	if(dTemp != 0 && isRanged())
+	{
+		iExtra = getExtraAttackWoundedMod() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + (iFlavorOffense * iFlavorRanged) * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetFlankAttackModifier();
+	if(dTemp > 0)
+	{
+		dValue += ((2 * iFlavorOffense + iFlavorMobile) * maxMoves() / (double)GC.getMOVE_DENOMINATOR() * dTemp / 100.0);
+	}
+
+	if(GC.getPromotionInfo(ePromotion)->IsHealOutsideFriendly() && getDomainType() == DOMAIN_SEA)
+	{
+		dValue += 50 + iFlavorNaval * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetMovesChange();
+	if((AI_getUnitAIType() == UNITAI_ATTACK_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_PIRATE_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_RESERVE_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_EXPLORE_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_ASSAULT_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_SETTLER_SEA) ||
+	        (AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+	        (AI_getUnitAIType() == UNITAI_ATTACK) ||
+	        (AI_getUnitAIType() == UNITAI_PARADROP))
+	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE
+		dValue += dTemp * (50 + iFlavorMobile * AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE);
+#else
+		dValue += dTemp * (50 + iFlavorMobile * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE
+	}
+	else
+	{
+		dValue += dTemp * (30 + iFlavorMobile * 2);
+	}
+
+	if(pkPromotionInfo->IsAlwaysHeal())
+	{
+		if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_CITY_BOMBARD) ||
+		        (AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_COUNTER) ||
+		        (AI_getUnitAIType() == UNITAI_ATTACK_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PIRATE_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PARADROP))
+		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MARCH
+#ifdef AUI_FAST_COMP
+			dValue += 50 + (iFlavorMobile + iFlavorDefense + FASTMAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_MARCH;
+#else
+			dValue += 50 + (iFlavorMobile + iFlavorDefense + MAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_MARCH;
+#endif // AUI_FAST_COMP
+		}
+		else
+		{
+#ifdef AUI_FAST_COMP
+			dValue += 30 + (iFlavorMobile + iFlavorDefense + FASTMAX(iFlavorDefense, iFlavorOffense)) * 2;
+#else
+			dValue += 30 + (iFlavorMobile + iFlavorDefense + MAX(iFlavorDefense, iFlavorOffense)) * 2;
+#endif // AUI_FAST_COMP
+#else
+			dValue += 50 + iFlavorMobile * 2;
+		}
+		else
+		{
+			dValue += 30 + iFlavorMobile * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_MARCH
+		}
+	}
+
+	if(pkPromotionInfo->IsBlitz())
+	{
+		if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_CITY_BOMBARD) ||
+		        (AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_COUNTER) ||
+		        (AI_getUnitAIType() == UNITAI_ATTACK_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PIRATE_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PARADROP))
+		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_BLITZ
+#ifdef AUI_FAST_COMP
+			dValue += 50 + (iFlavorMobile + iFlavorOffense + FASTMAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_BLITZ;
+#else
+			dValue += 50 + (iFlavorMobile + iFlavorOffense + MAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_BLITZ;
+#endif // AUI_FAST_COMP
+		}
+		else
+		{
+#ifdef AUI_FAST_COMP
+			dValue += 20 + (iFlavorMobile + iFlavorOffense + FASTMAX(iFlavorDefense, iFlavorOffense)) * 2;
+#else
+			dValue += 20 + (iFlavorMobile + iFlavorOffense + MAX(iFlavorDefense, iFlavorOffense)) * 2;
+#endif // AUI_FAST_COMP
+#else
+			dValue += 50 + iFlavorMobile * 2;
+		}
+		else
+		{
+			dValue += 20 + iFlavorMobile * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_BLITZ
+		}
+	}
+
+	if(pkPromotionInfo->IsCanMoveAfterAttacking())
+	{
+		if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_CITY_BOMBARD) ||
+		        (AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_COUNTER) ||
+		        (AI_getUnitAIType() == UNITAI_ATTACK_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PIRATE_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
+		        (AI_getUnitAIType() == UNITAI_PARADROP))
+		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MOVE_AFTER_ATTACK
+			dValue += 30 + (iFlavorMobile + iFlavorOffense) * AUI_UNIT_PROMOTION_TWEAKED_MOVE_AFTER_ATTACK;
+#else
+			dValue += 30 + (iFlavorMobile + iFlavorOffense) * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_MOVE_AFTER_ATTACK
+		}
+		else
+		{
+			dValue += 10 + (iFlavorMobile + iFlavorOffense) * 2;
+		}
+	}
+
+	dTemp = (double)pkPromotionInfo->GetExtraAttacks();
+	if(dTemp != 0)
+	{
+		dValue += (dTemp * 200);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetRangeChange();
+	if(isRanged())
+	{
+		dValue += (dTemp * 200);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetInterceptionCombatModifier();
+	if(dTemp != 0 && canAirPatrol(NULL))
+	{
+		iExtra = GetInterceptionCombatModifier() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorAir * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetAirSweepCombatModifier();
+	if(dTemp != 0 && canAirSweep())
+	{
+		iExtra = GetAirSweepCombatModifier() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorAir * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetNumInterceptionChange();
+	if(dTemp != 0)
+	{
+		dValue += (dTemp * 200);
+	}
+
+	dTemp = (double)pkPromotionInfo->GetInterceptionDefenseDamageModifier();
+	if(dTemp != 0 && getDomainType() == DOMAIN_AIR)
+	{
+		iExtra = GetInterceptionDefenseDamageModifier() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorAir * 2;
+	}
+
+	dTemp = (double)pkPromotionInfo->GetDefenseMod();
+	if(dTemp != 0)
+	{
+		iExtra = getDefenseModifier() * 2;
+		dTemp *= (100 + iExtra);
+		dTemp /= 100.0;
+		dValue += dTemp + iFlavorDefense * 2;
+	}
+
+	for(iI = 0; iI < GC.getNumTerrainInfos(); iI++)
+	{
+		const TerrainTypes eTerrain = static_cast<TerrainTypes>(iI);
+		CvTerrainInfo* pkTerrainInfo = GC.getTerrainInfo(eTerrain);
+		if(pkTerrainInfo)
+		{
+			dTemp = (double)pkPromotionInfo->GetTerrainAttackPercent(iI);
+			if(dTemp != 0)
+			{
+				iExtra = getExtraTerrainAttackPercent(eTerrain);
+				dTemp *= (100 + iExtra * 2);
+				dTemp /= 100.0;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+				        (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					dValue += dTemp * 2 + iFlavorOffense * 4;
+				}
+				else
+				{
+					dValue += dTemp + iFlavorOffense * 2;
+				}
+#else
+				dValue += dTemp + iFlavorOffense * 2;
+				if ((AI_getUnitAIType() == UNITAI_ATTACK) ||
+					(AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					dValue *= 2;
+				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+			}
+
+			dTemp = (double)pkPromotionInfo->GetTerrainDefensePercent(iI);
+			if(dTemp != 0)
+			{
+				iExtra =  getExtraTerrainDefensePercent(eTerrain);
+				dTemp *= (100 + iExtra);
+				dTemp /= 100.0;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+				        (AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					dValue += dTemp * 2 + iFlavorDefense * 4;
+				}
+				else
+				{
+					dValue += dTemp + iFlavorDefense * 2;
+				}
+#else
+				fValue += fTemp + iFlavorDefense * 2;
+				if ((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+					(AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					fValue *= 2;
+				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+			}
+
+			if(pkPromotionInfo->GetTerrainDoubleMove(iI))
+			{
+				if(AI_getUnitAIType() == UNITAI_EXPLORE)
+				{
+					dValue += 5 * (iFlavorRecon + iFlavorMobile);
+				}
+				else if((AI_getUnitAIType() == UNITAI_ATTACK) || (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					dValue += 3 * (iFlavorOffense + iFlavorMobile);
+				}
+				else
+				{
+					dValue += 3 * iFlavorMobile;
+				}
+			}
+		}
+	}
+
+	for(iI = 0; iI < GC.getNumFeatureInfos(); iI++)
+	{
+		const FeatureTypes eFeature = static_cast<FeatureTypes>(iI);
+		CvFeatureInfo* pkFeatureInfo = GC.getFeatureInfo(eFeature);
+		if(pkFeatureInfo)
+		{
+			dTemp = (double)pkPromotionInfo->GetFeatureAttackPercent(iI);
+			if(dTemp != 0)
+			{
+				iExtra = getExtraFeatureAttackPercent(eFeature);
+				dTemp *= (100 + iExtra * 2);
+				dTemp /= 100.0;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+				        (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					dValue += dTemp * 2 + iFlavorOffense * 4;
+				}
+				else
+				{
+					dValue += dTemp + iFlavorOffense * 2;
+				}
+#else
+				fValue += fTemp + iFlavorOffense * 2;
+				if ((AI_getUnitAIType() == UNITAI_ATTACK) ||
+					(AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					fValue *= 2;
+				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+			}
+
+			dTemp = (double)pkPromotionInfo->GetFeatureDefensePercent(iI);;
+			if(dTemp != 0)
+			{
+				iExtra = getExtraFeatureDefensePercent(eFeature);
+				dTemp *= (100 + iExtra * 2);
+				dTemp /= 100.0;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+				        (AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					dValue += dTemp * 2 + iFlavorDefense * 4;
+				}
+				else
+				{
+					dValue += dTemp + iFlavorDefense * 2;
+				}
+#else
+				fValue += fTemp + iFlavorDefense * 2;
+				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+					(AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					fValue *= 2;
+				}			
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+			}
+
+			if(pkPromotionInfo->GetFeatureDoubleMove(iI))
+			{
+				if(AI_getUnitAIType() == UNITAI_EXPLORE)
+				{
+					dValue += 5 * (iFlavorRecon + iFlavorMobile);
+				}
+				else if((AI_getUnitAIType() == UNITAI_ATTACK) || (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					dValue += 3 * (iFlavorOffense + iFlavorMobile);
+				}
+				else
+				{
+					dValue += 3 * iFlavorMobile;
+				}
+			}
+		}
+	}
+
+	int iOtherCombat = 0;
+	int iSameCombat = 0;
+
+	for(iI = 0; iI < GC.getNumUnitCombatClassInfos(); iI++)
+	{
+		const UnitCombatTypes eUnitCombat = static_cast<UnitCombatTypes>(iI);
+		CvBaseInfo* pkUnitCombatInfo = GC.getUnitCombatClassInfo(eUnitCombat);
+		if(pkUnitCombatInfo)
+		{
+			if(eUnitCombat == getUnitCombatType())
+			{
+				iSameCombat += unitCombatModifier(eUnitCombat);
+			}
+			else
+			{
+				iOtherCombat += unitCombatModifier(eUnitCombat);
+			}
+		}
+	}
+
+	for(iI = 0; iI < GC.getNumUnitCombatClassInfos(); iI++)
+	{
+		const UnitCombatTypes eUnitCombat = static_cast<UnitCombatTypes>(iI);
+		CvBaseInfo* pkUnitCombatInfo = GC.getUnitCombatClassInfo(eUnitCombat);
+		if(pkUnitCombatInfo)
+		{
+			dTemp = (double)pkPromotionInfo->GetUnitCombatModifierPercent(iI);
+			int iCombatWeight = 0;
+			//Fighting their own kind
+			if((UnitCombatTypes)iI == getUnitCombatType())
+			{
+				if(iSameCombat >= iOtherCombat)
+				{
+					iCombatWeight = 70;//"axeman takes formation"
+				}
+				else
+				{
+					iCombatWeight = 30;
+				}
+			}
+			else
+			{
+				//fighting other kinds
+				if(unitCombatModifier(eUnitCombat) > 10)
+				{
+					iCombatWeight = 70;//"spearman takes formation"
+				}
+				else
+				{
+					iCombatWeight = 30;
+				}
+			}
+
+			if((AI_getUnitAIType() == UNITAI_COUNTER) || (AI_getUnitAIType() == UNITAI_RANGED))
+			{
+				dValue += (dTemp * iCombatWeight) / 25.0;
+			}
+			else if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+			        (AI_getUnitAIType() == UNITAI_DEFENSE))
+			{
+				dValue += (dTemp * iCombatWeight) / 50.0;
+			}
+			else
+			{
+				dValue += (dTemp * iCombatWeight) / 100.0;
+			}
+		}
+	}
+
+	for(iI = 0; iI < NUM_DOMAIN_TYPES; iI++)
+	{
+		dTemp = (double)pkPromotionInfo->GetDomainModifierPercent(iI);
+		if(AI_getUnitAIType() == UNITAI_COUNTER)
+		{
+			dValue += (dTemp * 2);
+		}
+		else if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+		        (AI_getUnitAIType() == UNITAI_DEFENSE))
+		{
+			dValue += dTemp;
+		}
+		else
+		{
+			dValue += (dTemp / 2.0);
+		}
+	}
+
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_RANDOM
+	if(dValue > 0)
+	{
+#ifdef AUI_BINOM_RNG
+		dValue += GC.getGame().getJonRandNumBinom(AUI_UNIT_PROMOTION_TWEAKED_RANDOM, "AI Promote");
+#else
+		dValue += GC.getGame().getJonRandNum(AUI_UNIT_PROMOTION_TWEAKED_RANDOM, "AI Promote");
+#endif // AUI_BINOM_RNG
+	}
+
+	// Randomizer borrowed from CvReligionAI::ScoreBelief()
+	dValue *= (1 + pow((double)GC.getGame().getJonRandNumBinom(257, "Promotion score randomizer.") / 128.0 - 1.0, 3.0));
+#else
+	if(fValue > 0)
+	{
+		fValue += GC.getGame().getJonRandNum(15, "AI Promote");
+	}
+#endif // AUI_UNIT_PROMOTION_TWEAKED_RANDOM
+
+	return (int)(dValue + 0.5);
+#else
 	int iValue = 0;
 	int iTemp;
 	int iExtra;
@@ -20223,8 +22038,13 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	// If we are damaged, insta heal is the way to go
 	if(pkPromotionInfo->IsInstaHeal())
 	{
+#ifdef AUI_UNIT_PROMOTION_FIX_INSTAHEAL_ONLY_UNDER_THREAT
+		// Less than half health and under threat?
+		if (getDamage() > (GetMaxHitPoints() / 2) && GET_PLAYER(getOwner()).IsPlotUnderImmediateThreat(*plot()))
+#else
 		// Half health or less?
 		if(getDamage() >= (GetMaxHitPoints() / 2))
+#endif // AUI_UNIT_PROMOTION_FIX_INSTAHEAL_ONLY_UNDER_THREAT	
 		{
 			iValue += 1000;   // Enough to lock this one up
 		}
@@ -20339,11 +22159,18 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		iTemp *= (100 + iExtra * 2);
 		iTemp /= 100;
 		iValue += iTemp + iFlavorDefense * 2;
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_CITY_DEFENSE
+		if (isRanged())
+		{
+			iValue += iFlavorRanged * 2;
+		}
+#else
 		if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
-		        (AI_getUnitAIType() == UNITAI_COUNTER))
+				(AI_getUnitAIType() == UNITAI_COUNTER))
 		{
 			iValue *= 2;
 		}
+#endif // AUI_UNIT_PROMOTION_TWEAKED_CITY_DEFENSE
 	}
 
 	iTemp = pkPromotionInfo->GetAttackFortifiedMod();
@@ -20359,7 +22186,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	if((AI_getUnitAIType() == UNITAI_PARADROP) ||
 	        (AI_getUnitAIType() == UNITAI_PIRATE_SEA))
 	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		iValue += iTemp * (50 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
 		iValue += iTemp * (50 + iFlavorOffense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
 	}
 	else
 	{
@@ -20370,7 +22201,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	if((AI_getUnitAIType() == UNITAI_EXPLORE) ||
 	        (AI_getUnitAIType() == UNITAI_EXPLORE_SEA))
 	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		iValue += iTemp * (40 + iFlavorRecon * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
 		iValue += iTemp * (40 + iFlavorRecon * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
 	}
 	else
 	{
@@ -20381,7 +22216,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
 	        (AI_getUnitAIType() == UNITAI_COUNTER))
 	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		iValue += iTemp * (20 + iFlavorDefense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
 		iValue += iTemp * (20 + iFlavorDefense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
 	}
 	else
 	{
@@ -20392,7 +22231,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
 	        (AI_getUnitAIType() == UNITAI_COUNTER))
 	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
+		iValue += iTemp * (40 + iFlavorDefense * AUI_UNIT_PROMOTION_TWEAKED_HEALRATE);
+#else
 		iValue += iTemp * (40 + iFlavorDefense * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_HEALRATE
 	}
 	else
 	{
@@ -20404,7 +22247,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		if((AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
 		        (AI_getUnitAIType() == UNITAI_ATTACK))
 		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+			iValue += 40 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS;
+#else
 			iValue += 40 + iFlavorOffense * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
 		}
 		else
 		{
@@ -20417,7 +22264,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		if((AI_getUnitAIType() == UNITAI_FAST_ATTACK) ||
 		        (AI_getUnitAIType() == UNITAI_ATTACK))
 		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
+			iValue += 40 + iFlavorOffense * AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS;
+#else
 			iValue += 40 + iFlavorOffense * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_AMPHIBIOUS
 		}
 		else
 		{
@@ -20484,7 +22335,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 	        (AI_getUnitAIType() == UNITAI_ATTACK) ||
 	        (AI_getUnitAIType() == UNITAI_PARADROP))
 	{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE
+		iValue += iTemp * (50 + iFlavorMobile * AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE);
+#else
 		iValue += iTemp * (50 + iFlavorMobile * 2);
+#endif // AUI_UNIT_PROMOTION_TWEAKED_MOVECHANGE
 	}
 	else
 	{
@@ -20502,11 +22357,19 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
 		        (AI_getUnitAIType() == UNITAI_PARADROP))
 		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MARCH
+			iValue += 50 + (iFlavorMobile + iFlavorDefense + MAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_MARCH;
+		}
+		else
+		{
+			iValue += 30 + (iFlavorMobile + iFlavorDefense + MAX(iFlavorDefense, iFlavorOffense)) * 2;
+#else
 			iValue += 50 + iFlavorMobile * 2;
 		}
 		else
 		{
 			iValue += 30 + iFlavorMobile * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_MARCH
 		}
 	}
 
@@ -20521,11 +22384,19 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
 		        (AI_getUnitAIType() == UNITAI_PARADROP))
 		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_BLITZ
+			iValue += 50 + (iFlavorMobile + iFlavorOffense + MAX(iFlavorDefense, iFlavorOffense)) * AUI_UNIT_PROMOTION_TWEAKED_BLITZ;
+		}
+		else
+		{
+			iValue += 20 + (iFlavorMobile + iFlavorOffense + MAX(iFlavorDefense, iFlavorOffense)) * 2;
+#else
 			iValue += 50 + (iFlavorMobile + iFlavorOffense) * 2;
 		}
 		else
 		{
 			iValue += 20 + (iFlavorMobile + iFlavorOffense) * 2;
+#endif // AUI_UNIT_PROMOTION_TWEAKED_BLITZ
 		}
 	}
 
@@ -20540,7 +22411,11 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		        (AI_getUnitAIType() == UNITAI_ESCORT_SEA) ||
 		        (AI_getUnitAIType() == UNITAI_PARADROP))
 		{
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_MOVE_AFTER_ATTACK
+			iValue += 30 + (iFlavorMobile + iFlavorOffense) * AUI_UNIT_PROMOTION_TWEAKED_MOVE_AFTER_ATTACK;
+#else
 			iValue += 30 + (iFlavorMobile + iFlavorOffense) * 2;
+#endif
 		}
 		else
 		{
@@ -20614,12 +22489,24 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 				iExtra = getExtraTerrainAttackPercent(eTerrain);
 				iTemp *= (100 + iExtra * 2);
 				iTemp /= 100;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+					(AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					iValue += iTemp * 2 + iFlavorOffense * 4;
+				}
+				else
+				{
+					iValue += iTemp + iFlavorOffense * 2;
+				}
+#else
 				iValue += iTemp + iFlavorOffense * 2;
 				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
-				        (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+						(AI_getUnitAIType() == UNITAI_FAST_ATTACK))
 				{
 					iValue *= 2;
 				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
 			}
 
 			iTemp = pkPromotionInfo->GetTerrainDefensePercent(iI);
@@ -20628,12 +22515,24 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 				iExtra =  getExtraTerrainDefensePercent(eTerrain);
 				iTemp *= (100 + iExtra);
 				iTemp /= 100;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+					(AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					iValue += iTemp * 2 + iFlavorDefense * 4;
+				}
+				else
+				{
+					iValue += iTemp + iFlavorDefense * 2;
+				}
+#else
 				iValue += iTemp + iFlavorDefense * 2;
 				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
 				        (AI_getUnitAIType() == UNITAI_COUNTER))
 				{
 					iValue *= 2;
 				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
 			}
 
 			if(pkPromotionInfo->GetTerrainDoubleMove(iI))
@@ -20666,12 +22565,24 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 				iExtra = getExtraFeatureAttackPercent(eFeature);
 				iTemp *= (100 + iExtra * 2);
 				iTemp /= 100;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
+					(AI_getUnitAIType() == UNITAI_FAST_ATTACK))
+				{
+					iValue += iTemp * 2 + iFlavorOffense * 4;
+				}
+				else
+				{
+					iValue += iTemp + iFlavorOffense * 2;
+				}
+#else
 				iValue += iTemp + iFlavorOffense * 2;
 				if((AI_getUnitAIType() == UNITAI_ATTACK) ||
 				        (AI_getUnitAIType() == UNITAI_FAST_ATTACK))
 				{
 					iValue *= 2;
 				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
 			}
 
 			iTemp = pkPromotionInfo->GetFeatureDefensePercent(iI);;
@@ -20680,12 +22591,24 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 				iExtra = getExtraFeatureDefensePercent(eFeature);
 				iTemp *= (100 + iExtra * 2);
 				iTemp /= 100;
+#ifdef AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
+				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
+					(AI_getUnitAIType() == UNITAI_COUNTER))
+				{
+					iValue += iTemp * 2 + iFlavorDefense * 4;
+				}
+				else
+				{
+					iValue += iTemp + iFlavorDefense * 2;
+				}
+#else
 				iValue += iTemp + iFlavorDefense * 2;
 				if((AI_getUnitAIType() == UNITAI_DEFENSE) ||
 				        (AI_getUnitAIType() == UNITAI_COUNTER))
 				{
 					iValue *= 2;
 				}
+#endif // AUI_UNIT_PROMOTION_FIX_TERRAIN_BOOST
 			}
 
 			if(pkPromotionInfo->GetFeatureDoubleMove(iI))
@@ -20793,12 +22716,27 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		}
 	}
 
+#ifdef AUI_UNIT_PROMOTION_TWEAKED_RANDOM
+	if(iValue > 0)
+	{
+#ifdef AUI_BINOM_RNG
+		iValue += GC.getGame().getJonRandNumBinom(AUI_UNIT_PROMOTION_TWEAKED_RANDOM, "AI Promote");
+#else
+		iValue += GC.getGame().getJonRandNum(AUI_UNIT_PROMOTION_TWEAKED_RANDOM, "AI Promote");
+#endif // AUI_BINOM_RNG
+	}
+
+	// Randomizer borrowed from CvReligionAI::ScoreBelief()
+	iValue *= (1.5 + pow((double)GC.getGame().getJonRandNumBinom(257, "Promotion score randomizer.") / 128.0 - 1.0, 3.0));
+#else
 	if(iValue > 0)
 	{
 		iValue += GC.getGame().getJonRandNum(15, "AI Promote");
 	}
+#endif // AUI_UNIT_PROMOTION_TWEAKED_RANDOM
 
 	return iValue;
+#endif // AUI_UNIT_PROMOTION_USE_DOUBLES
 }
 
 //	--------------------------------------------------------------------------------

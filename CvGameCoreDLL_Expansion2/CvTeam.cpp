@@ -1113,6 +1113,17 @@ void CvTeam::DoDeclareWar(TeamTypes eTeam, bool bDefensivePact, bool bMinorAllyP
 	setAtWar(eTeam, true);
 	GET_TEAM(eTeam).setAtWar(GetID(), true);
 
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem)
+	{
+		CvLuaArgsHandle args;
+		args->Push(GetID());
+		args->Push(eTeam);
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "DeclareWar", args.get(), bResult);
+	}
+
 	// One shot things
 	DoNowAtWarOrPeace(eTeam, true);
 	GET_TEAM(eTeam).DoNowAtWarOrPeace(GetID(), true);
@@ -1415,6 +1426,17 @@ void CvTeam::DoMakePeace(TeamTypes eTeam, bool bBumpUnits, bool bSuppressNotific
 	{
 		setAtWar(eTeam, false);
 		GET_TEAM(eTeam).setAtWar(GetID(), false);
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem)
+		{
+			CvLuaArgsHandle args;
+			args->Push(GetID());
+			args->Push(eTeam);
+
+			bool bResult;
+			LuaSupport::CallHook(pkScriptSystem, "MakePeace", args.get(), bResult);
+		}
 
 		// One shot things
 		DoNowAtWarOrPeace(eTeam, false);
@@ -3762,11 +3784,28 @@ void CvTeam::SetHasEmbassyAtTeam(TeamTypes eIndex, bool bNewValue)
 					if(pPlot)
 					{
 						const int iPopRange = 2;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+						int iMaxDX, iDX;
+						CvPlot* pLoopPlot;
+						for (int iDY = -iPopRange; iDY <= iPopRange; iDY++)
+						{
+#ifdef AUI_FAST_COMP
+							iMaxDX = iPopRange - FASTMAX(0, iDY);
+							for (iDX = -iPopRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+							iMaxDX = iPopRange - MAX(0, iDY);
+							for (iDX = -iPopRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+							{
+								// No need for range check because loops are set up properly
+								pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 						for(int iDX = -(iPopRange); iDX <= iPopRange; iDX++)
 						{
 							for(int iDY = -(iPopRange); iDY <= iPopRange; iDY++)
 							{
 								CvPlot* pLoopPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iDX, iDY, iPopRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 								if(pLoopPlot == NULL)
 								{
 									continue;
@@ -5951,6 +5990,16 @@ void CvTeam::testCircumnavigated()
 						strBuffer = GetLocalizedText("TXT_KEY_MISC_UNKNOWN_CIRC_GLOBE");
 					}
 					DLLUI->AddMessage(0, ((PlayerTypes)iI), false, GC.getEVENT_MESSAGE_TIME(), strBuffer);
+
+					ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+					if (pkScriptSystem)
+					{
+						CvLuaArgsHandle args;
+						args->Push(eTeamID);
+
+						bool bResult = false;
+						LuaSupport::CallHook(pkScriptSystem, "CircumnavigatedGlobe", args.get(), bResult);
+					}
 				}
 			}
 		}
@@ -6596,6 +6645,13 @@ void CvTeam::SetCurrentEra(EraTypes eNewValue)
 			CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
 			if(kPlayer.isAlive() && kPlayer.getTeam() == GetID() && !kPlayer.isMinorCiv() && !kPlayer.isBarbarian())
 			{
+#ifdef AUI_TEAM_SET_CURRENT_ERA_RANDOMIZE_WEIGHTS_BY_HALF_ON_ERA_CHANGE
+				// If AI, apply a bit of randomness to flavors on each era change
+				if (!kPlayer.isHuman())
+				{
+					kPlayer.GetFlavorManager()->RandomizeWeightsOnEraChange();
+				}
+#endif // AUI_TEAM_SET_CURRENT_ERA_RANDOMIZE_WEIGHTS_BY_HALF_ON_ERA_CHANGE
 				int iNumFreePolicies = kPlayer.GetPlayerTraits()->GetFreeSocialPoliciesPerEra() > 0;
 				if (iNumFreePolicies > 0)
 				{
@@ -6643,6 +6699,17 @@ void CvTeam::SetCurrentEra(EraTypes eNewValue)
 		if(GetID() == GC.getGame().getActiveTeam())
 		{
 			DLLUI->setDirty(Soundtrack_DIRTY_BIT, true);
+		}
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if(pkScriptSystem)
+		{
+			CvLuaArgsHandle args;
+			args->Push(GetID());
+			args->Push(GetCurrentEra());
+
+			bool bResult = false;
+			LuaSupport::CallHook(pkScriptSystem, "TeamSetEra", args.get(), bResult);
 		}
 	}
 }

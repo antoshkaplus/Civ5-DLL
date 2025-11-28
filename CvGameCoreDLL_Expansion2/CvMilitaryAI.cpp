@@ -321,6 +321,9 @@ void CvMilitaryAI::Reset()
 
 	m_iTotalThreatWeight = 1;  // Don't ever assume there is no threat at all
 	m_eArmyTypeBeingBuilt = NO_ARMY_TYPE;
+#ifdef AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+	m_iTurnsWithUpgradeRequest = 0;
+#endif // AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
 
 	m_iNumLandUnits = 0;
 	m_iNumRangedLandUnits = 0;
@@ -366,6 +369,10 @@ void CvMilitaryAI::Read(FDataStream& kStream)
 
 	kStream >> m_iNumberOfTimesOpsBuildSkippedOver;
 
+#ifdef AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+	kStream >> m_iTurnsWithUpgradeRequest;
+#endif // AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+
 	int iNumStrategies;
 	kStream >> iNumStrategies;
 #ifdef _MSC_VER
@@ -405,6 +412,9 @@ void CvMilitaryAI::Write(FDataStream& kStream)
 	kStream << m_iTotalThreatWeight;
 	kStream << (int)m_eArmyTypeBeingBuilt;
 	kStream << m_iNumberOfTimesOpsBuildSkippedOver;
+#ifdef AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+	kStream << m_iTurnsWithUpgradeRequest;
+#endif // AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
 	kStream << GC.getNumMilitaryAIStrategyInfos();
 	kStream << ArrayWrapper<bool>(m_pAIStrategies->GetNumMilitaryAIStrategies(), m_pabUsingStrategy);
 	kStream << ArrayWrapper<int>(m_pAIStrategies->GetNumMilitaryAIStrategies(), m_paiTurnStrategyAdopted);
@@ -1051,6 +1061,9 @@ CvMilitaryTarget CvMilitaryAI::FindBestAttackTarget(AIOperationTypes eAIOperatio
 	// Build a list of all the possible start city/target city pairs
 	static CvWeightedVector<CvMilitaryTarget, SAFE_ESTIMATE_NUM_CITIES* 10, true> prelimWeightedTargetList;
 	prelimWeightedTargetList.clear();
+#ifdef AUI_MILITARY_ALWAYS_TARGET_CAPITALS
+	int iCapitalCount = 0;
+#endif
 	for(pFriendlyCity = m_pPlayer->firstCity(&iFriendlyLoop); pFriendlyCity != NULL; pFriendlyCity = m_pPlayer->nextCity(&iFriendlyLoop))
 	{
 		for(pEnemyCity = GET_PLAYER(eEnemy).firstCity(&iEnemyLoop); pEnemyCity != NULL; pEnemyCity = GET_PLAYER(eEnemy).nextCity(&iEnemyLoop))
@@ -1083,20 +1096,58 @@ CvMilitaryTarget CvMilitaryAI::FindBestAttackTarget(AIOperationTypes eAIOperatio
 					}
 				}
 
+#ifdef AUI_MILITARY_ALWAYS_TARGET_CAPITALS
+
+				VictoryTypes eVictory = (VictoryTypes)GC.getInfoTypeForString("VICTORY_DOMINATION", true);
+
+				// capitals are always added to the list if conquest victory enabled
+				if (eVictory != NO_VICTORY && GC.getGame().isVictoryValid(eVictory))
+				{
+					if (target.m_pTargetCity->IsOriginalCapital())
+					{
+						iWeight = 10000;
+						prelimWeightedTargetList.push_back(target, iWeight);
+						iCapitalCount++;
+					}
+					else
+					{
+						// proximity to enemy capital is also considered
+						if (target.m_iPathLength > 0)
+						{
+							iWeight = (10000 - MIN(target.m_iPathLength, plotDistance(GET_PLAYER(eEnemy).getCapitalCity()->getX(), GET_PLAYER(eEnemy).getCapitalCity()->getY(), target.m_pTargetCity->getX(), target.m_pTargetCity->getY())));
+							prelimWeightedTargetList.push_back(target, iWeight);
+						}
+					}
+				}
+				else if (target.m_iPathLength > 0)
+				{
+					iWeight = (10000 - target.m_iPathLength);   // Start by using the path length as the weight, shorter paths have higher weight
+					prelimWeightedTargetList.push_back(target, iWeight);
+				}
+
+#else
+
 				if(target.m_iPathLength > 0)
 				{
 					iWeight = (10000 - target.m_iPathLength);   // Start by using the path length as the weight, shorter paths have higher weight
 					prelimWeightedTargetList.push_back(target, iWeight);
 				}
+
+#endif // AUI_MILITARY_ALWAYS_TARGET_CAPITALS
 			}
 		}
 	}
 
 	// Let's score the 25 shortest paths ... anything more than that means there are too many interior cities from one (or both) sides being considered
+	// If running conquest victory, capitals are counted for free (ie. not included in the 25)
 	prelimWeightedTargetList.SortItems();
 	weightedTargetList.clear();
 	int iTargetsConsidered = 0;
+#ifdef AUI_MILITARY_ALWAYS_TARGET_CAPITALS
+	for (int iI = 0; iI < prelimWeightedTargetList.size() && iTargetsConsidered < (25 + iCapitalCount); iI++)
+#else
 	for (int iI = 0; iI < prelimWeightedTargetList.size() && iTargetsConsidered < 25; iI++)
+#endif // AUI_MILITARY_ALWAYS_TARGET_CAPITALS
 	{
 		CvMilitaryTarget target = prelimWeightedTargetList.GetElement(iI);
 		int iWeight;
@@ -1235,6 +1286,9 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 	// Take into account distance to target (and use higher multipliers for land paths)
 	if(!target.m_bAttackBySea)
 	{
+#ifdef AUI_MILITARY_TARGET_WEIGHT_DISTANCE_CONTINUUM
+		uliRtnValue *= MAX(2, int(64.0 / pow(2.0, target.m_iPathLength / 5.0) + 0.5));
+#else
 		if(target.m_iPathLength < 10)
 		{
 			uliRtnValue *= 16;
@@ -1251,6 +1305,7 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 		{
 			uliRtnValue *= 2;
 		}
+#endif // AUI_MILITARY_TARGET_WEIGHT_DISTANCE_CONTINUUM
 
 		// Double if we can assemble troops in muster city with airlifts
 		if (target.m_pMusterCity->CanAirlift())
@@ -1260,6 +1315,10 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 	}
 	else
 	{
+#ifdef AUI_MILITARY_TARGET_WEIGHT_DISTANCE_CONTINUUM
+		// Weird decimals in new method are to make sure old values are matched at thresholds
+		uliRtnValue *= MAX(1, int(9.21 / pow(947.0 / 900.0, target.m_iPathLength) + 0.5));
+#else
 		if(target.m_iPathLength < 12)
 		{
 			uliRtnValue *= 5;
@@ -1272,6 +1331,7 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 		{
 			uliRtnValue *= 2;
 		}
+#endif // AUI_MILITARY_TARGET_WEIGHT_DISTANCE_CONTINUUM
 
 		// If coming over sea, inland cities are trickier
 		if(!target.m_pTargetCity->plot()->isCoastalLand())
@@ -1360,6 +1420,36 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 	uliRtnValue /= 1000;
 
 	// Economic value of target
+#ifdef AUI_MILITARY_TARGET_WEIGHT_ECONOMIC_FLAVORED
+
+	double dEconomicValue = 1 + (target.m_pTargetCity->getPopulation() / 3.0);
+	// TODO: unhardcode this
+	// Yield types are weighed according to player flavor and citizen management values
+	CvFlavorManager* pFlavorManager = m_pPlayer->GetFlavorManager();
+	int iFlavorGrowth = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_GROWTH"));
+	int iFlavorExpansion = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_EXPANSION"));
+	int iFlavorCulture = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_CULTURE"));
+	int iFlavorScience = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_SCIENCE"));
+	int iFlavorProduction = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_PRODUCTION"));
+	int iFlavorGold = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_GOLD"));
+	int iFlavorDiplomacy = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_DIPLOMACY"));
+	int iFlavorReligion = pFlavorManager->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RELIGION"));
+	double dFoodValue = (1.0 + log10(sqrt((double)iFlavorExpansion * (double)iFlavorGrowth)) / 20.0) * log((double)GC.getAI_CITIZEN_VALUE_FOOD() / 2.0);
+	double dProductionValue = (1.0 + log10((double)iFlavorProduction / 20.0)) * log((double)GC.getAI_CITIZEN_VALUE_PRODUCTION());
+	double dScienceValue = (1.0 + log10((double)iFlavorScience) / 20.0) * log((double)GC.getAI_CITIZEN_VALUE_SCIENCE());
+	double dGoldValue = (1.0 + log10(sqrt((double)iFlavorGold * (double)iFlavorDiplomacy)) / 20.0) * log((double)GC.getAI_CITIZEN_VALUE_GOLD());
+	double dCultureValue = (1.0 + log10((double)iFlavorCulture) / 20.0) * log((double)GC.getAI_CITIZEN_VALUE_CULTURE());
+	double dFaithValue = (1.0 + log10((double)iFlavorReligion) / 20.0) * log((double)GC.getAI_CITIZEN_VALUE_FAITH());
+	// filter out all but the most productive
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_FOOD, false) / 10 * dFoodValue;
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_PRODUCTION, false) / 10 * dProductionValue;
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_SCIENCE, false) / 10 * dScienceValue;
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_GOLD, false) / 10 * dGoldValue;
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_CULTURE, false) / 10 * dCultureValue;
+	dEconomicValue += (double)target.m_pTargetCity->getYieldRateTimes100(YIELD_FAITH, false) / 10 * dFaithValue;
+
+	uliRtnValue = (unsigned long)(uliRtnValue * (dEconomicValue / 10.0));
+#else
 	unsigned long int iEconomicValue = 1 + (target.m_pTargetCity->getPopulation() / 3);
 	// TODO: unhardcode this
 	// filter out all but the most productive
@@ -1372,6 +1462,7 @@ int CvMilitaryAI::ScoreTarget(CvMilitaryTarget& target, AIOperationTypes eAIOper
 	uliRtnValue *= iEconomicValue;
 
 	uliRtnValue /= 10;
+#endif // AUI_MILITARY_TARGET_WEIGHT_ECONOMIC_FLAVORED
 
 	return min(10000000, (int)uliRtnValue & 0x7fffffff);
 }
@@ -1562,7 +1653,11 @@ int CvMilitaryAI::GetBarbarianThreatTotal()
 	iRtnValue += GC.getAI_MILITARY_THREAT_WEIGHT_MAJOR() * m_iBarbarianCampCount;
 
 	// One minor threat for every X barbarians
+#ifdef AUI_MILITARY_FIX_BARBARIAN_THREAT
+	iRtnValue += m_iVisibleBarbarianCount * GC.getAI_MILITARY_BARBARIANS_FOR_MINOR_THREAT();
+#else
 	iRtnValue += m_iVisibleBarbarianCount / GC.getAI_MILITARY_BARBARIANS_FOR_MINOR_THREAT();
+#endif // AUI_MILITARY_FIX_BARBARIAN_THREAT
 
 	return iRtnValue;
 }
@@ -2117,10 +2212,108 @@ void CvMilitaryAI::UpdateBaseData()
 		}
 	}
 
+#ifdef AUI_MILITARY_USE_DOUBLES
+	double dMultiplier;
+	double dNumUnitsWanted = 0.0;
+	bool bNavalMap = false;
+	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+	if (m_pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyNavalMap))
+	{
+		bNavalMap = true;
+	}
+	int iFlavorOffense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE"));
+	int iFlavorDefense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_DEFENSE"));
+
+	// Scale up or down based on true threat level and a bit by flavors (multiplier should range from about 0.5 to about 1.5)
+#ifdef AUI_MILITARY_UNITS_WANTED_ADD_BARBARIAN_THREAT
+#ifdef AUI_MILITARY_UNITS_WANTED_SQUARE_THREATS
+	dMultiplier = 0.40 + (pow((double)m_pPlayer->GetMilitaryAI()->GetHighestThreat(), 2.0) + pow((double)m_pPlayer->GetMilitaryAI()->GetBarbarianThreatTotal(), 2.0)
+		+ iFlavorOffense + iFlavorDefense) / 100.0;
+#else
+	dMultiplier = 0.40 + (m_pPlayer->GetMilitaryAI()->GetHighestThreat() + m_pPlayer->GetMilitaryAI()->GetBarbarianThreatTotal() + iFlavorOffense + iFlavorDefense) / 100.0;
+#endif // AUI_MILITARY_UNITS_WANTED_SQUARE_THREATS
+#else
+#ifdef AUI_MILITARY_UNITS_WANTED_SQUARE_THREATS
+	dMultiplier = 0.40 + (pow((double)m_pPlayer->GetMilitaryAI()->GetHighestThreat(), 2.0f) + iFlavorOffense + iFlavorDefense) / 100.0;
+#else
+	dMultiplier = 0.40 + double(m_pPlayer->GetMilitaryAI()->GetHighestThreat() + iFlavorOffense + iFlavorDefense) / 100.0;
+#endif // AUI_MILITARY_UNITS_WANTED_SQUARE_THREATS
+#endif // AUI_MILITARY_UNITS_WANTED_ADD_BARBARIAN_THREAT
+
+	// first get the number of defenders that we think we need
+
+	// Start with 3, to protect the capital
+	dNumUnitsWanted = (double)GC.getAI_STRATEGY_DEFEND_MY_LANDS_BASE_UNITS();
+
+	// 1 Unit per City, 1 per Settler, and 1 Unit patrolling between 2 Cities + bonus if help is required with barbarians
+	dNumUnitsWanted += m_pPlayer->getNumCities() * /*1.0*/ GC.getAI_STRATEGY_DEFEND_MY_LANDS_UNITS_PER_CITY();
+	dNumUnitsWanted += m_pPlayer->GetNumUnitsWithUnitAI(UNITAI_SETTLE, true);
+
+	m_iMandatoryReserveSize = (int)(dNumUnitsWanted * dMultiplier + 0.5);
+
+	// add in a few for the difficulty level (all above Chieftain are boosted)
+	int iDifficulty = max(0, GC.getGame().getHandicapInfo().GetID() - 1);
+	m_iMandatoryReserveSize += iDifficulty;
+
+	m_iMandatoryReserveSize = max(1, m_iMandatoryReserveSize);
+
+	// now we add in the strike forces we think we will need
+	if(m_pPlayer->isMinorCiv())
+	{
+		m_iMandatoryReserveSize = max(1, m_iMandatoryReserveSize / 2);
+		dNumUnitsWanted = 0.0;
+	}
+	else
+	{
+		dNumUnitsWanted = 7.0; // size of a basic attack
+
+		// if we are going for conquest we want at least one more task force
+#ifndef AUI_GS_PRIORITY_RATIO
+		bool bConquestGrandStrategy = false;
+#endif // AUI_GS_PRIORITY_RATIO
+		AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+#ifdef AUI_GS_PRIORITY_RATIO
+		// even if we aren't running a conquest Grand Strategy, it still has influence over how many units we want
+		dNumUnitsWanted = dNumUnitsWanted * (1.0 + m_pPlayer->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(eConquestGrandStrategy));
+#else
+		if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
+		{
+			if(m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
+			{
+				bConquestGrandStrategy = true;
+			}
+		}
+		if(bConquestGrandStrategy)
+		{
+			dNumUnitsWanted *= 2;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+
+		// add in a few more if the player is bold
+		dNumUnitsWanted += m_pPlayer->GetDiplomacyAI()->GetBoldness();
+
+		// add in more if we are playing on a high difficulty
+		dNumUnitsWanted += iDifficulty;
+
+		dNumUnitsWanted = dNumUnitsWanted * dMultiplier;
+
+		dNumUnitsWanted = MAX(1.0, dNumUnitsWanted);
+	}
+
+	if (bNavalMap)
+	{
+		dNumUnitsWanted *= 2.0;
+		dNumUnitsWanted /= 3.0;
+		m_iMandatoryReserveSize *= 2;
+		m_iMandatoryReserveSize /= 3;
+	}
+
+	m_iRecommendedMilitarySize = m_iMandatoryReserveSize + (int)(dNumUnitsWanted + 0.5);
+#else
 	float fMultiplier;
 	int iNumUnitsWanted = 0;
 	bool bNavalMap = false;
-	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
 	if (m_pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyNavalMap))
 	{
 		bNavalMap = true;
@@ -2143,15 +2336,15 @@ void CvMilitaryAI::UpdateBaseData()
 	m_iMandatoryReserveSize = (int)((float)iNumUnitsWanted * fMultiplier);
 
 	// add in a few for the difficulty level (all above Chieftain are boosted)
-	int iDifficulty = max(0,GC.getGame().getHandicapInfo().GetID() - 1);
+	int iDifficulty = max(0, GC.getGame().getHandicapInfo().GetID() - 1);
 	m_iMandatoryReserveSize += iDifficulty;
 
-	m_iMandatoryReserveSize = max(1,m_iMandatoryReserveSize);
+	m_iMandatoryReserveSize = max(1, m_iMandatoryReserveSize);
 
 	// now we add in the strike forces we think we will need
-	if(m_pPlayer->isMinorCiv())
+	if (m_pPlayer->isMinorCiv())
 	{
-		m_iMandatoryReserveSize = max(1,m_iMandatoryReserveSize/2);
+		m_iMandatoryReserveSize = max(1, m_iMandatoryReserveSize / 2);
 		iNumUnitsWanted = 0;
 	}
 	else
@@ -2160,15 +2353,15 @@ void CvMilitaryAI::UpdateBaseData()
 
 		// if we are going for conquest we want at least one more task force
 		bool bConquestGrandStrategy = false;
-		AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
-		if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
+		AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+		if (eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 		{
-			if(m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
+			if (m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
 			{
 				bConquestGrandStrategy = true;
 			}
 		}
-		if(bConquestGrandStrategy)
+		if (bConquestGrandStrategy)
 		{
 			iNumUnitsWanted *= 2;
 		}
@@ -2193,6 +2386,7 @@ void CvMilitaryAI::UpdateBaseData()
 	}
 
 	m_iRecommendedMilitarySize = m_iMandatoryReserveSize + iNumUnitsWanted;
+#endif // AUI_MILITARY_USE_DOUBLES
 }
 
 /// Update how we're doing on defensive units
@@ -2951,6 +3145,12 @@ void CvMilitaryAI::UpdateOperations()
 						if (bRollForNuke)
 						{
 							int iFlavorNuke = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_USE_NUKE"));
+#ifdef AUI_MILITARY_ROLL_FOR_NUKES_CONSIDER_NUKE_COUNT
+							iFlavorNuke += m_pPlayer->getNumNukeUnits() - GET_PLAYER(eLoopPlayer).getNumNukeUnits();
+#endif // AUI_MILITARY_ROLL_FOR_NUKES_CONSIDER_NUKE_COUNT
+#ifdef AUI_MILITARY_ROLL_FOR_NUKES_CONSIDER_STRENGTH_DIFFERENCE
+							iFlavorNuke += m_pPlayer->GetDiplomacyAI()->GetPlayerMilitaryStrengthComparedToUs(eLoopPlayer) - STRENGTH_AVERAGE;
+#endif // AUI_MILITARY_ROLL_FOR_NUKES_CONSIDER_STRENGTH_DIFFERENCE
 							int iRoll  = GC.getGame().getJonRandNum(10, "Roll to see if we're going to nuke!");
 							int iRoll2 = GC.getGame().getJonRandNum(10, "Second roll to see if we're going to nuke!");
 							if (iRoll < iFlavorNuke && iRoll2 < iFlavorNuke)
@@ -3385,6 +3585,114 @@ void CvMilitaryAI::DisbandObsoleteUnits()
 	int iNavalScore = MAX_INT;
 	int iLandScore = MAX_INT;
 
+#ifdef AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+	// Don't do this if we're a minor civ
+	if (m_pPlayer->isMinorCiv())
+	{
+		return;
+	}
+
+	bool bHasOutdatedUnit = false;
+	CvUnit* pLoopUnit;
+	int iUnitLoop = 0;
+	for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+	{
+		if (!pLoopUnit->IsCombatUnit())
+		{
+			continue;
+		}
+		// Is this a unit who has an obsolete tech that I have researched?
+		CvUnitEntry& pUnitInfo = pLoopUnit->getUnitInfo();
+		if ((TechTypes)pUnitInfo.GetObsoleteTech() == NO_TECH)
+		{
+			continue;
+		}
+		if (GET_TEAM(m_pPlayer->getTeam()).GetTeamTechs()->HasTech((TechTypes)(pUnitInfo.GetObsoleteTech())))
+		{
+			bHasOutdatedUnit = true;
+			break;
+		}
+	}
+
+	// Have there been upgrade requests for a long time?
+	if (m_pPlayer->GetEconomicAI()->IsSavingForThisPurchase(PURCHASE_TYPE_UNIT_UPGRADE) || bHasOutdatedUnit)
+	{
+		m_iTurnsWithUpgradeRequest++;
+	}
+	else
+	{
+		m_iTurnsWithUpgradeRequest--;
+		m_iTurnsWithUpgradeRequest = MAX(0, MIN(m_iTurnsWithUpgradeRequest, GC.getGame().getEstimateEndTurn() / 20));
+	}
+
+	// Are we running at a deficit?
+	EconomicAIStrategyTypes eStrategyLosingMoney = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_LOSING_MONEY");
+	bInDeficit = m_pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyLosingMoney);
+
+#ifdef AUI_MILITARY_USE_DOUBLES
+	double dGoldSpentOnUnits = (double)m_pPlayer->GetTreasury()->GetExpensePerTurnUnitMaintenance();
+	double dAverageGoldPerUnit = dGoldSpentOnUnits / (double)MAX(1, m_pPlayer->getNumUnits());
+#else
+	float fGoldSpentOnUnits = (float)m_pPlayer->GetTreasury()->GetExpensePerTurnUnitMaintenance();
+	float fAverageGoldPerUnit = fGoldSpentOnUnits / (float)MAX(1, m_pPlayer->getNumUnits());
+#endif // AUI_MILITARY_USE_DOUBLES
+
+	// Don't do this if at war unless we're in a deficit primarily due to unit maintenance
+	if (GetNumberCivsAtWarWith() > 0 && !bInDeficit && m_eLandDefenseState > DEFENSE_STATE_NEUTRAL)
+	{
+		return;
+	}
+
+	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	// Are we running anything other than the Conquest Grand Strategy?
+	if (eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
+	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (m_pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eConquestGrandStrategy))
+#else
+		if (m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
+#endif // AUI_GS_PRIORITY_RATIO
+		{
+			bConquestGrandStrategy = true;
+		}
+	}
+
+	// if our units maintenance cost is high we may want to scrap some obsolete stuff
+#ifdef AUI_MILITARY_USE_DOUBLES
+	bInDeficit = bInDeficit || dAverageGoldPerUnit > 5.0 || (m_iTurnsWithUpgradeRequest > GC.getGame().getEstimateEndTurn() / 20);
+#else
+	bInDeficit = bInDeficit || fAverageGoldPerUnit > 5 || (m_iTurnsWithUpgradeRequest > GC.getGame().getMaxTurns() / 20);
+#endif // AUI_MILITARY_USE_DOUBLES
+
+	// Look for obsolete land units if in deficit or have sufficient units
+	if ((bInDeficit && m_eLandDefenseState <= DEFENSE_STATE_NEEDED) || (m_eLandDefenseState <= DEFENSE_STATE_NEUTRAL && !bConquestGrandStrategy))
+	{
+		pLandUnit = FindBestUnitToScrap(true /*bLand*/, false /*bDeficitForcedDisband*/, iLandScore);
+	}
+
+	// Look for obsolete naval units if in deficit or have sufficient units
+	if ((bInDeficit && m_eNavalDefenseState <= DEFENSE_STATE_NEEDED) || (m_eNavalDefenseState <= DEFENSE_STATE_NEUTRAL && !bConquestGrandStrategy))
+	{
+		pNavalUnit = FindBestUnitToScrap(false /*bNaval*/, false /*bDeficitForcedDisband*/, iNavalScore);
+	}
+
+	if (iLandScore < MAX_INT && (m_eLandDefenseState <= m_eNavalDefenseState || iLandScore <= iNavalScore))
+	{
+		if (pLandUnit)
+		{
+			pLandUnit->scrap();
+			LogScrapUnit(pLandUnit, bInDeficit, bConquestGrandStrategy);
+		}
+	}
+	if (iNavalScore < MAX_INT)
+	{
+		if (pNavalUnit)
+		{
+			pNavalUnit->scrap();
+			LogScrapUnit(pNavalUnit, bInDeficit, bConquestGrandStrategy);
+		}
+	}
+#else
 	// Don't do this if at war
 	if(GetNumberCivsAtWarWith() > 0)
 	{
@@ -3445,6 +3753,7 @@ void CvMilitaryAI::DisbandObsoleteUnits()
 			LogScrapUnit(pNavalUnit, bInDeficit, bConquestGrandStrategy);
 		}
 	}
+#endif // AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
 }
 
 /// Do we have the forces at hand for an attack?
@@ -3491,10 +3800,16 @@ UnitHandle CvMilitaryAI::FindBestUnitToScrap(bool bLand, bool bDeficitForcedDisb
 	UnitHandle pBestUnit;
 	int iScore;
 	int iBestScore = MAX_INT;
+#ifdef AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
+	int iDivider;
+#endif // AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
 
 	for(pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
 	{
 		bool bSkipThisOne = false;
+#ifdef AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
+		iDivider = 1;
+#endif // AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
 
 		if(!pLoopUnit->IsCombatUnit())
 		{
@@ -3523,6 +3838,38 @@ UnitHandle CvMilitaryAI::FindBestUnitToScrap(bool bLand, bool bDeficitForcedDisb
 				continue;
 			}
 
+#ifdef AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
+			// Can I still build this unit? If so too new to scrap
+			if(bLand && m_pPlayer->canTrain(pLoopUnit->getUnitType(), false /*bContinue*/, false /*bTestVisible*/, true /*bIgnoreCost*/))
+			{
+				// iDivider = 2;
+			}
+			
+
+			// Is this a unit who has an obsolete tech that I have researched?
+			CvUnitEntry& pUnitInfo = pLoopUnit->getUnitInfo();
+			if((TechTypes)pUnitInfo.GetObsoleteTech() == NO_TECH)
+			{
+				iDivider = 4;
+			}
+
+			if(!GET_TEAM(m_pPlayer->getTeam()).GetTeamTechs()->HasTech((TechTypes)(pUnitInfo.GetObsoleteTech())))
+			{
+				iDivider = 4;
+			}
+
+			// Is it in an army?
+			if (pLoopUnit->getArmyID() != FFreeList::INVALID_INDEX)
+			{
+				iDivider *= 2;
+			}
+
+			// Is this unit's INTRINSIC power less than half that of the best unit I can build for this domain?
+			if((pLoopUnit->getUnitInfo().GetPower() * 2) >= GetPowerOfStrongestBuildableUnit(pLoopUnit->getDomainType()))
+			{
+				iDivider *= 2;
+			}
+#else
 			// Is it in an army?
 			if(pLoopUnit->getArmyID() != FFreeList::INVALID_INDEX)
 			{
@@ -3552,6 +3899,7 @@ UnitHandle CvMilitaryAI::FindBestUnitToScrap(bool bLand, bool bDeficitForcedDisb
 			{
 				continue;
 			}
+#endif // AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
 
 			// Does this unit's upgrade require a resource?
 			UnitTypes eUpgradeUnit = pLoopUnit->GetUpgradeUnitType();
@@ -3587,7 +3935,11 @@ UnitHandle CvMilitaryAI::FindBestUnitToScrap(bool bLand, bool bDeficitForcedDisb
 		// Can I scrap this unit?
 		if(!bSkipThisOne && pLoopUnit->canScrap())
 		{
+#ifdef AUI_MILITARY_FIND_BEST_UNIT_TO_SCRAP_TWEAKED
+			iScore = pLoopUnit->GetPower() / iDivider;
+#else
 			iScore = pLoopUnit->GetPower();
+#endif
 
 			if(iScore < iBestScore)
 			{
@@ -3640,7 +3992,11 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 	bool bNeedsToMove = false;
 	if (pUnitPlot->isCity())
 	{
+#ifdef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
+		if (5 * pUnitPlot->getPlotCity()->getDamage() > pUnitPlot->getPlotCity()->GetMaxHitPoints() && m_pPlayer->IsPlotUnderImmediateThreat(*pUnitPlot))
+#else
 		if (pUnitPlot->getPlotCity()->getDamage() > (pUnitPlot->getPlotCity()->GetMaxHitPoints() / 5))
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 		{
 			bNeedsToMove = true;
 		}
@@ -3650,7 +4006,11 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 		CvUnit *pCarrier = pUnit->getTransportUnit();
 		if (pCarrier)
 		{
+#ifdef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
+			if (5 * pCarrier->getDamage() > pCarrier->GetMaxHitPoints() && m_pPlayer->IsPlotUnderImmediateThreat(*pUnitPlot))
+#else
 			if (pCarrier->getDamage() > (GC.getMAX_HIT_POINTS() / 5))
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 			{
 				bNeedsToMove = true;
 			}
@@ -3678,15 +4038,21 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 	{
 		CvPlot* pLoopUnitPlot = pLoopUnit->plot();
 
+#ifdef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
+		if (5 * pLoopUnit->getDamage() > pLoopUnit->GetMaxHitPoints() && m_pPlayer->IsPlotUnderImmediateThreat(*pLoopUnitPlot))
+#else
 		if(pLoopUnit->getDamage() > (GC.getMAX_HIT_POINTS() / 5))  // this might not be a good place to land
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 		{
 			continue;
 		}
 
+#ifndef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 		if (pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX)
 		{
 			continue;
 		}
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 
 		if(pBestPlot != pUnitPlot && !pUnit->canRebaseAt(pUnitPlot, pLoopUnitPlot->getX(),pLoopUnitPlot->getY()))
 		{
@@ -3702,6 +4068,7 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 		return true;
 	}
 
+#ifndef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 	// then look for open carrier slots in carriers NOT in operations
 	for(CvUnit* pLoopUnit = m_pPlayer->firstUnit(&iLoopUnit); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iLoopUnit))
 	{
@@ -3730,6 +4097,7 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 		// Found somewhere to rebase to
 		return true;
 	}
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 
 	CvCity* pLoopCity;
 	int iLoopCity = 0;
@@ -3737,7 +4105,11 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 	{
 		CvPlot* pTarget = pLoopCity->plot();
 
+#ifdef AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
+		if (5 * pLoopCity->getDamage() > pLoopCity->GetMaxHitPoints() && m_pPlayer->IsPlotUnderImmediateThreat(*pTarget))
+#else
 		if(pLoopCity->getDamage() > (pLoopCity->GetMaxHitPoints() / 5))
+#endif // AUI_MILITARY_FIX_WILL_AIR_UNIT_REBASE
 		{
 			continue;
 		}
@@ -3754,8 +4126,120 @@ bool CvMilitaryAI::WillAirUnitRebase(CvUnit* pUnit) const
 	return false;
 }
 
+#ifdef AUI_MILITARY_MAX_INTERCEPTS
+/// AMS: Get all possible interceptions on that plot, doesn't use visibility to offset AI inability to remember air attacks.
+int CvMilitaryAI::GetMaxPossibleInterceptions(CvPlot* pTargetPlot, bool bCountPercents) const
+{
+	int iRtnValue = 0;
+	int iLoopUnit;
+	CvUnit* pLoopUnit;
+
+	// Loop through all the players
+	for (int iI = 0; iI < MAX_PLAYERS; iI++)
+	{
+		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iI);
+
+		if (kPlayer.isAlive() && kPlayer.GetID() != m_pPlayer->GetID())
+		{
+			if (atWar(kPlayer.getTeam(), m_pPlayer->getTeam()))
+			{
+				// Loop through their units looking for intercept capable units
+				iLoopUnit = 0;
+				for (pLoopUnit = kPlayer.firstUnit(&iLoopUnit); pLoopUnit != NULL; pLoopUnit = kPlayer.nextUnit(&iLoopUnit))
+				{
+					// Must be able to intercept this turn
+					if (!pLoopUnit->isDelayedDeath() && pLoopUnit->canAirDefend() && !pLoopUnit->isInCombat() && !pLoopUnit->isOutOfInterceptions())
+					{
+						// Must either be a non-air Unit, or an air Unit that hasn't moved this turn and is on intercept duty
+						if ((pLoopUnit->getDomainType() != DOMAIN_AIR) || !(pLoopUnit->hasMoved() && pLoopUnit->GetActivityType() == ACTIVITY_INTERCEPT))
+						{
+							// Test range
+							if (plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), pTargetPlot->getX(), pTargetPlot->getY()) <= pLoopUnit->getUnitInfo().GetAirInterceptRange())
+							{
+								if (pLoopUnit->currInterceptionProbability() > 0)
+								{
+									if (bCountPercents)
+										iRtnValue += pLoopUnit->currInterceptionProbability();
+									else
+										iRtnValue++;
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if (bCountPercents)
+		iRtnValue /= 100;
+
+	return iRtnValue;
+}
+#endif // AUI_MILITARY_MAX_INTERCEPTS
+
+#ifdef AUI_MILITARY_AITYPE_FLIP
+int CvMilitaryAI::DoUnitAITypeFlip(UnitAITypes eUnitAIType, bool bRevert, int iMaxCount, DefenseState eThresholdLandDefenseState, DefenseState eThresholdNavalDefenseState, ThreatTypes eThresholdThreatState, bool bIncludeArmies)
+{
+	if (iMaxCount <= 0)
+	{
+		return 0;
+	}
+	
+	int iConvertCount = 0;
+	int iUnitLoop = 0;
+	CvUnit* pLoopUnit;
+	if (bRevert)
+	{
+		if ((eThresholdLandDefenseState == NO_DEFENSE_STATE || GetLandDefenseState() < eThresholdLandDefenseState) &&
+			(eThresholdNavalDefenseState == NO_DEFENSE_STATE || GetNavalDefenseState() < eThresholdNavalDefenseState) &&
+			(eThresholdThreatState == NO_THREAT_VALUE || GetThreatTotal() < GetThreatWeight(eThresholdThreatState)))
+		{
+			iUnitLoop = 0;
+			for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+			{
+				if ((bIncludeArmies || pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX) && pLoopUnit->DoSingleUnitAITypeFlip(eUnitAIType, bRevert))
+				{
+					iConvertCount++;
+					if (iConvertCount >= iMaxCount)
+					{
+						break;
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		if ((eThresholdLandDefenseState == NO_DEFENSE_STATE || GetLandDefenseState() >= eThresholdLandDefenseState) &&
+			(eThresholdNavalDefenseState == NO_DEFENSE_STATE || GetNavalDefenseState() >= eThresholdNavalDefenseState) &&
+			(eThresholdThreatState == NO_THREAT_VALUE || GetThreatTotal() >= GetThreatWeight(eThresholdThreatState)))
+		{
+			iUnitLoop = 0;
+			for (pLoopUnit = m_pPlayer->firstUnit(&iUnitLoop); pLoopUnit != NULL; pLoopUnit = m_pPlayer->nextUnit(&iUnitLoop))
+			{
+				if ((bIncludeArmies || pLoopUnit->getArmyID() == FFreeList::INVALID_INDEX) && pLoopUnit->DoSingleUnitAITypeFlip(eUnitAIType, bRevert))
+				{
+					iConvertCount++;
+					if (iConvertCount >= iMaxCount)
+					{
+						return iConvertCount;
+					}
+				}
+			}
+		}
+	}
+
+	return iConvertCount;
+}
+#endif // AUI_MILITARY_AITYPE_FLIP
+
 /// Assess nearby enemy air assets
+#ifdef AUI_MILITARY_NUM_AIR_UNITS_IN_RANGE_DYNAMIC_RANGE
+int CvMilitaryAI::GetNumEnemyAirUnitsInRange(CvPlot* pCenterPlot, int iRange, bool bCountFighters, bool bCountBombers) const
+#else
 int CvMilitaryAI::GetNumEnemyAirUnitsInRange(CvPlot* pCenterPlot, int /*iRange*/, bool bCountFighters, bool bCountBombers) const
+#endif // AUI_MILITARY_NUM_AIR_UNITS_IN_RANGE_DYNAMIC_RANGE
 {
 	int iRtnValue = 0;
 
@@ -3773,7 +4257,15 @@ int CvMilitaryAI::GetNumEnemyAirUnitsInRange(CvPlot* pCenterPlot, int /*iRange*/
 				{
 					if (pLoopUnit->getDomainType() == DOMAIN_AIR)
 					{
+#ifdef AUI_MILITARY_NUM_AIR_UNITS_IN_RANGE_DYNAMIC_RANGE
+						// AMS: Just to keep fighters closer to high range bombers (stealth bombers)
+						int iMaxCheckRange = MIN(pLoopUnit->GetRange(), 12);
+						int iAcceptableDistance = iMaxCheckRange + (iRange / 2);
+
+						if (plotDistance(pCenterPlot->getX(), pCenterPlot->getY(), pLoopUnit->getX(), pLoopUnit->getY()) <= iAcceptableDistance)
+#else
 						if ( plotDistance(pCenterPlot->getX(), pCenterPlot->getY(), pLoopUnit->getX(), pLoopUnit->getY()) <= 10 )
+#endif // AUI_MILITARY_NUM_AIR_UNITS_IN_RANGE_DYNAMIC_RANGE
 						{
 							// Let's not factor in revealed or visible - As a human I can remember past attacks and intuit whether a bomber could be in range of the city, AIs don't have great intuition...
 							if (pLoopUnit->IsAirSweepCapable() || pLoopUnit->canAirDefend())
@@ -3986,7 +4478,11 @@ void CvMilitaryAI::LogMilitaryStatus()
 		pLog = LOGFILEMGR.GetLog(GetLogFileName(playerName), FILogFile::kDontTimeStamp);
 
 		// Very first update (to write header row?)
+#ifdef AUI_MILITARY_BETTER_LOGGING
+		if (GC.getGame().getGameTurn() == 0 || (GC.getGame().getGameTurn() == 1 && m_pPlayer->GetID() == 0))
+#else
 		if(GC.getGame().getGameTurn() == 1 && m_pPlayer->GetID() == 0)
+#endif // AUI_MILITARY_BETTER_LOGGING
 		{
 			strTemp.Format("Turn, Player, Cities, Settlers, Civ Threat, Barb Threat, Land Units, Land In Armies, Rec Land Size, Land Reserve, Naval Units, Naval In Armies, Rec Naval Size, Most Threatened, Danger");
 			pLog->Msg(strTemp);
@@ -4305,7 +4801,11 @@ bool MilitaryAIHelpers::IsTestStrategy_EnoughMilitaryUnits(CvPlayer* pPlayer)
 	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		if(bInDeficit || !pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eConquestGrandStrategy) || pPlayer->GetMilitaryAI()->GetPercentOfRecommendedMilitarySize() > 125)
+#else
 		if(bInDeficit || pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() != eConquestGrandStrategy || pPlayer->GetMilitaryAI()->GetPercentOfRecommendedMilitarySize() > 125)
+#endif // AUI_GS_PRIORITY_RATIO
 		{
 			if(pPlayer->GetMilitaryAI()->GetLandDefenseState() == DEFENSE_STATE_ENOUGH)
 			{
@@ -4397,10 +4897,14 @@ bool MilitaryAIHelpers::IsTestStrategy_WarMobilization(MilitaryAIStrategyTypes e
 	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		iCurrentWeight += int(25.0 * pPlayer->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(eConquestGrandStrategy) + 0.5);
+#else
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
 		{
 			iCurrentWeight += 25;
 		}
+#endif // AUI_GS_PRIORITY_RATIO
 	}
 
 	CvDiplomacyAI* pkDiplomacyAI = pPlayer->GetDiplomacyAI();
@@ -4755,6 +5259,91 @@ bool MilitaryAIHelpers::IsTestStrategy_NeedAirCarriers(CvPlayer* pPlayer)
 ///	How many military units should we have given current threats?
 int MilitaryAIHelpers::ComputeRecommendedNavySize(CvPlayer* pPlayer)
 {
+#ifdef AUI_MILITARY_USE_DOUBLES
+	// Start with 1
+	double dNumUnitsWanted = 1.0;
+	int iFlavorNaval = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
+
+	double dMultiplier;
+
+	int iNumCoastalCities = 0;
+	int iLoop;
+	CvCity* pCity;
+	for (pCity = pPlayer->firstCity(&iLoop); pCity != NULL; pCity = pPlayer->nextCity(&iLoop))
+	{
+		if (pCity->isCoastal(-1))
+		{
+			iNumCoastalCities++;
+		}
+	}
+
+	dNumUnitsWanted += iNumCoastalCities;
+	// Scale up or down based on true threat level and a bit by flavors (multiplier should range from about 0.75 to 2.0)
+	dMultiplier = 0.75 + ((double)pPlayer->GetMilitaryAI()->GetHighestThreat() / 4.0) + ((double)iFlavorNaval / 40.0);
+	dNumUnitsWanted = dNumUnitsWanted * dMultiplier * /*0.67*/ GC.getAI_STRATEGY_NAVAL_UNITS_PER_CITY();
+
+#ifdef AUI_FAST_COMP
+	dNumUnitsWanted = FASTMAX(1.0, dNumUnitsWanted);
+#else
+	dNumUnitsWanted = MAX(1.0, dNumUnitsWanted);
+#endif // AUI_FAST_COMP
+
+	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+	EconomicAIStrategyTypes eExpandOtherContinents = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_EXPAND_TO_OTHER_CONTINENTS");
+	if (pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyNavalMap) || pPlayer->GetEconomicAI()->IsUsingStrategy(eExpandOtherContinents))
+	{
+		dNumUnitsWanted *= 3.0;
+		dNumUnitsWanted /= 2.0;
+	}
+
+	if (pPlayer->getCivilizationInfo().isCoastalCiv())
+	{
+		dNumUnitsWanted *= 3.0;
+		dNumUnitsWanted /= 2.0;
+	}
+
+	// if we are going for conquest we want at least one more task force
+	int iGT = GC.getGame().getGameTurn();
+#ifdef AUI_MILITARY_FIX_COMPUTE_RECOMMENDED_NAVY_SIZE_GAME_TURN_SCALING
+	int iMaximumTurn = (int)floor(GC.getGame().getEstimateEndTurn() * AUI_MILITARY_FIX_COMPUTE_RECOMMENDED_NAVY_SIZE_GAME_TURN_SCALING);
+#ifdef AUI_FAST_COMP
+	iGT = FASTMIN(iGT, iMaximumTurn);
+#else
+	iGT = MIN(iGT, iMaximumTurn);
+#endif // AUI_FAST_COMP
+#else
+#ifdef AUI_FAST_COMP
+	iGT = FASTMIN(iGT, 200);
+#else
+	iGT = MIN(iGT, 200);
+#endif // AUI_FAST_COMP
+#endif // AUI_MILITARY_FIX_COMPUTE_RECOMMENDED_NAVY_SIZE_GAME_TURN_SCALING
+	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	if (eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
+	{
+#ifdef AUI_MILITARY_FIX_COMPUTE_RECOMMENDED_NAVY_SIZE_GAME_TURN_SCALING
+#ifdef AUI_GS_PRIORITY_RATIO
+		dNumUnitsWanted += 10.0 * iGT * pPlayer->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(eConquestGrandStrategy) / (double)iMaximumTurn;
+#else
+		if (pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
+		{
+			dNumUnitsWanted += 10.0 * iGT / (double)iMaximumTurn;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+#else
+#ifdef AUI_GS_PRIORITY_RATIO
+		dNumUnitsWanted += iGT * pPlayer->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(eConquestGrandStrategy) / 20.0;
+#else
+		if (pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
+		{
+			dNumUnitsWanted += iGT / 20.0;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_MILITARY_FIX_COMPUTE_RECOMMENDED_NAVY_SIZE_GAME_TURN_SCALING
+	}
+
+	return (int)floor(dNumUnitsWanted + 0.5);
+#else
 	int iNumUnitsWanted = 0;
 	int iFlavorNaval = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
 	// cap at 10?
@@ -4806,9 +5395,16 @@ int MilitaryAIHelpers::ComputeRecommendedNavySize(CvPlayer* pPlayer)
 		{
 			iNumUnitsWanted += (10 * iGT) / 200;
 		}
+#ifdef AUI_GS_PRIORITY_RATIO
+		else
+		{
+			iNumUnitsWanted += int(10 * iGT * pPlayer->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(eConquestGrandStrategy)) / 200;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
 	}
 
 	return iNumUnitsWanted;
+#endif // AUI_MILITARY_USE_DOUBLES
 }
 
 /// How many slots in this army can we fill right now with available units?

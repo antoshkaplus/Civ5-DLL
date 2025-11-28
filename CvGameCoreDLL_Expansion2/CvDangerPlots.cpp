@@ -138,17 +138,37 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 			AssignUnitDangerValue(pLoopUnit, pUnitPlot);
 			CvPlot* pLoopPlot = NULL;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+			int iMaxDX, iDX;
+			for (int iDY = -iRange; iDY <= iRange; iDY++)
+			{
+#ifdef AUI_FAST_COMP
+				iMaxDX = iRange - FASTMAX(0, iDY);
+				for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+				iMaxDX = iRange - MAX(0, iDY);
+				for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+				{
+					// No need for range check because loops are set up properly
+					pLoopPlot = plotXY(pUnitPlot->getX(), pUnitPlot->getY(), iDX, iDY);
+#else
 			for(int iDX = -(iRange); iDX <= iRange; iDX++)
 			{
 				for(int iDY = -(iRange); iDY <= iRange; iDY++)
 				{
 					pLoopPlot = plotXYWithRangeCheck(pUnitPlot->getX(), pUnitPlot->getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 					if(!pLoopPlot || pLoopPlot == pUnitPlot)
 					{
 						continue;
 					}
 
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+					if (!pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && (!pLoopUnit->isRanged() || !pLoopUnit->canMoveAndRangedStrike(pLoopPlot->getX(), pLoopPlot->getY())))
+#else
 					if(!pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrikeAt(pLoopPlot->getX(),pLoopPlot->getY()))
+#endif
 					{
 						continue;
 					}
@@ -172,11 +192,27 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 			AssignCityDangerValue(pLoopCity, pCityPlot);
 			CvPlot* pLoopPlot = NULL;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+			int iMaxDX, iDX;
+			for (int iDY = -iRange; iDY <= iRange; iDY++)
+			{
+#ifdef AUI_FAST_COMP
+				iMaxDX = iRange - FASTMAX(0, iDY);
+				for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+				iMaxDX = iRange - MAX(0, iDY);
+				for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+				{
+					// No need for range check because loops are set up properly
+					pLoopPlot = plotXY(pCityPlot->getX(), pCityPlot->getY(), iDX, iDY);
+#else
 			for(int iDX = -(iRange); iDX <= iRange; iDX++)
 			{
 				for(int iDY = -(iRange); iDY <= iRange; iDY++)
 				{
 					pLoopPlot = plotXYWithRangeCheck(pCityPlot->getX(), pCityPlot->getY(), iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 					if(!pLoopPlot)
 					{
 						continue;
@@ -274,11 +310,28 @@ int CvDangerPlots::GetCityDanger(CvCity* pCity)
 
 	int iDangerValue = 0;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX, iDX;
+	CvPlot* pEvalPlot;
+	for (int iDY = -iEvalRange; iDY <= iEvalRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iEvalRange - FASTMAX(0, iDY);
+		for (iDX = -iEvalRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iEvalRange - MAX(0, iDY);
+		for (iDX = -iEvalRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+		{
+			// No need for range check because loops are set up properly
+			pEvalPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 	for(int iX = -iEvalRange; iX <= iEvalRange; iX++)
 	{
 		for(int iY = -iEvalRange; iY <= iEvalRange; iY++)
 		{
 			CvPlot* pEvalPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iX, iY, iEvalRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 			if(!pEvalPlot)
 			{
 				continue;
@@ -406,7 +459,11 @@ bool CvDangerPlots::IsDangerByRelationshipZero(PlayerTypes ePlayer, CvPlot* pPlo
 	{
 		if(!GET_TEAM(GET_PLAYER(m_ePlayer).getTeam()).isAtWar(GET_PLAYER(ePlayer).getTeam()))  // and they're not at war with the other player
 		{
+#ifdef AUI_DANGER_PLOTS_FIX_IS_DANGER_BY_RELATIONSHIP_ZERO_MINORS_IGNORE_ALL_NONWARRED
+			return true;
+#else
 			bIgnoreInFriendlyTerritory = true; // ignore friendly territory
+#endif // AUI_DANGER_PLOTS_FIX_IS_DANGER_BY_RELATIONSHIP_ZERO_MINORS_IGNORE_ALL_NONWARRED
 		}
 	}
 	else if(!GET_PLAYER(ePlayer).isMinorCiv())
@@ -522,7 +579,21 @@ bool CvDangerPlots::ShouldIgnoreUnit(CvUnit* pUnit, bool bIgnoreVisibility)
 		return true;
 	}
 
+#ifdef AUI_DANGER_PLOTS_SHOULD_IGNORE_UNIT_MAJORS_SEE_BARBARIANS_IN_FOG
+	if (!GET_PLAYER(m_ePlayer).isMinorCiv() && !GET_PLAYER(m_ePlayer).isBarbarian() && pUnit->isBarbarian() && pUnit->plot()->isRevealed(GET_PLAYER(m_ePlayer).getTeam()))
+		bIgnoreVisibility = true;
+#endif // AUI_DANGER_PLOTS_SHOULD_IGNORE_UNIT_MAJORS_SEE_BARBARIANS_IN_FOG
+#ifdef AUI_DANGER_PLOTS_SHOULD_IGNORE_UNIT_MINORS_SEE_MAJORS
+	if (GET_PLAYER(m_ePlayer).isMinorCiv() && !GET_PLAYER(pUnit->getOwner()).isMinorCiv() && !pUnit->isBarbarian() && 
+		GET_PLAYER(m_ePlayer).GetClosestFriendlyCity(*pUnit->plot(), AUI_DANGER_PLOTS_SHOULD_IGNORE_UNIT_MINORS_SEE_MAJORS))
+		bIgnoreVisibility = true;
+#endif // AUI_DANGER_PLOTS_SHOULD_IGNORE_UNIT_MINORS_SEE_MAJORS
+
+#ifdef AUI_DANGER_PLOTS_FIX_SHOULD_IGNORE_UNIT_IGNORE_VISIBILITY_PLOT
+	if(!pUnit->plot()->isVisible(GET_PLAYER(m_ePlayer).getTeam()) && !bIgnoreVisibility)
+#else
 	if(!pUnit->plot()->isVisible(GET_PLAYER(m_ePlayer).getTeam()))
+#endif // AUI_DANGER_PLOTS_FIX_SHOULD_IGNORE_UNIT_IGNORE_VISIBILITY_PLOT
 	{
 		return true;
 	}
@@ -610,6 +681,66 @@ void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot)
 
 			int iPlotX = pPlot->getX();
 			int iPlotY = pPlot->getY();
+			
+#ifdef AUI_DANGER_PLOTS_TWEAKED_RANGED
+			int iTurnsAway = MAX_INT;
+			// if unit is ranged, different algorithm must be used
+			if (pUnit->isRanged())
+			{
+#ifdef AUI_DANGER_PLOTS_ADD_DANGER_CONSIDER_TERRAIN_STRENGTH_MODIFICATION
+				if (pUnit->plot() == pPlot)
+					iBaseUnitCombatValue = pUnit->GetMaxDefenseStrength(pUnit->plot(), NULL) * iCombatValueCalc;
+				else
+					iBaseUnitCombatValue = pUnit->GetMaxRangedCombatStrength(NULL, NULL, true, true) * iCombatValueCalc;
+#endif // AUI_DANGER_PLOTS_ADD_DANGER_CONSIDER_TERRAIN_STRENGTH_MODIFICATION
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+				if (pUnit->canMoveAndRangedStrike(iPlotX, iPlotY))
+				{
+					iTurnsAway = 1;
+				}
+#else
+				if (pUnit->canEverRangeStrikeAt(iPlotX, iPlotY))
+				{
+					iTurnsAway = 1;
+				}
+#endif // AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+			}
+#ifdef AUI_DANGER_PLOTS_ADD_DANGER_CONSIDER_TERRAIN_STRENGTH_MODIFICATION
+			else
+			{
+				if (pUnit->plot() == pPlot)
+					iBaseUnitCombatValue = pUnit->GetMaxDefenseStrength(pUnit->plot(), NULL) * iCombatValueCalc;
+				else if (pUnit->plot()->isAdjacent(pPlot))
+					iBaseUnitCombatValue = pUnit->GetMaxAttackStrength(pUnit->plot(), pPlot, NULL) * iCombatValueCalc;
+				else
+					iBaseUnitCombatValue = pUnit->GetMaxAttackStrength(NULL, pPlot, NULL) * iCombatValueCalc;
+			}
+#endif // AUI_DANGER_PLOTS_ADD_DANGER_CONSIDER_TERRAIN_STRENGTH_MODIFICATION
+
+			// iTurnsAway is only greater than 1 if unit cannot ranged strike onto the tile
+			if (iTurnsAway > 1)
+			{
+				CvAStarNode* pNode = NULL;
+				// can the unit actually walk there
+				if (!kPathFinder.GeneratePath(pUnit->getX(), pUnit->getY(), iPlotX, iPlotY, MOVE_UNITS_IGNORE_DANGER, true /*bReuse*/))
+				{
+					pNode = kPathFinder.GetLastNode();
+				}
+				
+				if (pNode)
+					iTurnsAway = pNode->m_iData2;
+				else
+					return;
+				if (pUnit->GetRange() > 1)
+					iTurnsAway -= 1;
+				iTurnsAway += pUnit->getMustSetUpToRangedAttackCount();
+#ifdef AUI_FAST_COMP
+				iTurnsAway = FASTMAX(iTurnsAway, 1);
+#else
+				iTurnsAway = MAX(iTurnsAway, 1);
+#endif // AUI_FAST_COMP
+			}
+#else
 			// can the unit actually walk there
 			if(!kPathFinder.GeneratePath(pUnit->getX(), pUnit->getY(), iPlotX, iPlotY, 0, true /*bReuse*/))
 			{
@@ -618,7 +749,12 @@ void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot)
 
 			CvAStarNode* pNode = kPathFinder.GetLastNode();
 			int iTurnsAway = pNode->m_iData2;
+#ifdef AUI_FAST_COMP
+			iTurnsAway = FASTMAX(iTurnsAway, 1);
+#else
 			iTurnsAway = max(iTurnsAway, 1);
+#endif // AUI_FAST_COMP
+#endif // AUI_DANGER_PLOTS_TWEAKED_RANGED
 
 			int iUnitCombatValue = iBaseUnitCombatValue / iTurnsAway;
 			iUnitCombatValue = ModifyDangerByRelationship(pUnit->getOwner(), pPlot, iUnitCombatValue);

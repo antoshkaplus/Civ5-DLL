@@ -505,11 +505,24 @@ private:
 	void BuyFaithBuilding(ReligionTypes eReligion, BuildingClassTypes eBuildingClass);
 	bool BuyAnyAvailableNonFaithBuilding();
 	bool BuyAnyAvailableFaithBuilding();
+#ifdef AUI_RELIGION_DO_FAITH_PURCHASES_PRIORITIZE_OTHER_RELIGION_HAPPINESS_BUILDINGS
+	bool BuyOtherReligionHappinessBuilding(ReligionTypes eAvoidReligion);
+	bool CanBuyOtherReligionHappinessBuilding(ReligionTypes eAvoidReligion);
+#endif // AUI_RELIGION_DO_FAITH_PURCHASES_PRIORITIZE_OTHER_RELIGION_HAPPINESS_BUILDINGS
+#ifdef AUI_RELIGION_FIX_DO_FAITH_PURCHASES_DO_HURRY_WITH_FAITH
+	bool DoHurryWithFaith(ReligionTypes eAvoidReligion = NO_RELIGION);
+#endif // AUI_RELIGION_FIX_DO_FAITH_PURCHASES_DO_HURRY_WITH_FAITH
 
 	int ScoreBelief(CvBeliefEntry* pEntry);
+#ifdef AUI_RELIGION_USE_DOUBLES
+	double ScoreBeliefAtPlot(CvBeliefEntry* pEntry, CvPlot* pPlot);
+	double ScoreBeliefAtCity(CvBeliefEntry* pEntry, CvCity* pCity);
+	double ScoreBeliefForPlayer(CvBeliefEntry* pEntry);
+#else
 	int ScoreBeliefAtPlot(CvBeliefEntry* pEntry, CvPlot* pPlot);
 	int ScoreBeliefAtCity(CvBeliefEntry* pEntry, CvCity* pCity);
 	int ScoreBeliefForPlayer(CvBeliefEntry* pEntry);
+#endif // AUI_RELIGION_USE_DOUBLES
 
 	int ScoreCityForMissionary(CvCity* pCity, UnitHandle pUnit);
 	int ScoreCityForInquisitor(CvCity* pCity, UnitHandle pUnit);
@@ -519,7 +532,11 @@ private:
 	bool AreAllOurCitiesHaveFaithBuilding(ReligionTypes eReligion, bool bIncludePuppets) const;
 	bool HaveNearbyConversionTarget(ReligionTypes eReligion, bool bCanIncludeReligionStarter) const;
 	bool HaveEnoughInquisitors(ReligionTypes eReligion) const;
+#ifdef AUI_RELIGION_FIX_MULTIPLE_FAITH_BUILDINGS
+	std::vector<BuildingClassTypes> FaithBuildingAvailable(ReligionTypes eReligion) const;
+#else
 	BuildingClassTypes FaithBuildingAvailable(ReligionTypes eReligion) const;
+#endif // AUI_RELIGION_FIX_MULTIPLE_FAITH_BUILDINGS
 	bool CanBuyNonFaithBuilding() const;
 	UnitTypes GetDesiredFaithGreatPerson() const;
 

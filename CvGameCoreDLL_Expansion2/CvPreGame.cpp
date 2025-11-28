@@ -498,7 +498,8 @@ int calcActiveSlotCount(const std::vector<SlotStatus>& slotStatus, const std::ve
 		SlotStatus eStatus = slotStatus[i];
 		SlotClaim eClaim = slotClaims[i];
 
-		if((eStatus == SS_TAKEN || eStatus == SS_COMPUTER || eStatus == SS_OBSERVER) && eClaim == SLOTCLAIM_ASSIGNED)
+		if((eStatus == SS_TAKEN || eStatus == SS_COMPUTER || eStatus == SS_OBSERVER) 
+			&& (eClaim == SLOTCLAIM_ASSIGNED || eClaim == SLOTCLAIM_RESERVED))
 			++iCount;
 	}
 
@@ -1397,7 +1398,11 @@ void loadFromIni(FIGameIniParser& iniParser)
 	if(szHolder != "EMPTY")
 	{
 		StringToBools(szHolder, &iNumBools, &pbBools);
+#ifdef AUI_FAST_COMP
+		iNumBools = FASTMIN(iNumBools, GC.getNumVictoryInfos());
+#else
 		iNumBools = std::min(iNumBools, GC.getNumVictoryInfos());
+#endif // AUI_FAST_COMP
 		int i;
 		std::vector<bool> tempVBool;
 		for(i = 0; i < iNumBools; i++)
@@ -1415,7 +1420,11 @@ void loadFromIni(FIGameIniParser& iniParser)
 		if(szHolder != "EMPTY")
 		{
 			StringToBools(szHolder, &iNumBools, &pbBools);
+#ifdef AUI_FAST_COMP
+			iNumBools = FASTMIN(iNumBools, static_cast<int>(NUM_GAMEOPTION_TYPES));
+#else
 			iNumBools = std::min(iNumBools, static_cast<int>(NUM_GAMEOPTION_TYPES));
+#endif // AUI_FAST_COMP
 			int i;
 			for(i = 0; i < iNumBools; i++)
 			{

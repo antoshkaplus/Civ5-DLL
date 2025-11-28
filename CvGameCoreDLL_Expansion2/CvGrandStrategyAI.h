@@ -36,13 +36,25 @@ public:
 	CvAIGrandStrategyXMLEntries* GetAIGrandStrategies();
 
 	void DoTurn();
-
+#ifdef AUI_PUBLIC_HAS_MET_MAJOR
+	bool HasMetMajor();
+#endif // AUI_PUBLIC_HAS_MET_MAJOR
 	int GetConquestPriority();
 	int GetCulturePriority();
 	int GetUnitedNationsPriority();
 	int GetSpaceshipPriority();
 
+#ifdef AUI_GS_PRIORITY_OVERHAUL
+	double GetFlavorCurve(AIGrandStrategyTypes eGrandStrategy);
+
+	double GetBaseGrandStrategyPriority(AIGrandStrategyTypes eGrandStrategy);
+	double GetConquestETAPriority();
+	double GetCultureETAPriority();
+	double GetUnitedNationsETAPriority();
+	double GetSpaceshipETAPriority();
+#else
 	int GetBaseGrandStrategyPriority(AIGrandStrategyTypes eGrandStrategy);
+#endif // AUI_GS_PRIORITY_OVERHAUL
 
 	AIGrandStrategyTypes GetActiveGrandStrategy() const;
 	void SetActiveGrandStrategy(AIGrandStrategyTypes eGrandStrategy);
@@ -53,6 +65,18 @@ public:
 	int GetGrandStrategyPriority(AIGrandStrategyTypes eGrandStrategy) const;
 	void SetGrandStrategyPriority(AIGrandStrategyTypes eGrandStrategy, int iValue);
 	void ChangeGrandStrategyPriority(AIGrandStrategyTypes eGrandStrategy, int iChange);
+
+#ifdef AUI_GS_PRIORITY_RATIO
+	double GetGrandStrategyPriorityRatio(AIGrandStrategyTypes eGrandStrategy) const;
+	bool IsGrandStrategySignificant(AIGrandStrategyTypes eGrandStrategy) const;
+#ifdef AUI_GS_PRIORITY_OVERHAUL
+	double GetGrandStrategyPriorityRatioSingle(AIGrandStrategyTypes eGrandStrategy) const;
+#endif // AUI_GS_PRIORITY_OVERHAUL
+#endif // AUI_GS_PRIORITY_RATIO
+
+#ifdef AUI_GS_SCIENCE_FLAVOR_BOOST
+	int ScienceFlavorBoost() const;
+#endif \\ AUI_GS_SCIENCE_FLAVOR_BOOST
 
 	int GetPersonalityAndGrandStrategy(FlavorTypes eFlavorType);
 
@@ -73,7 +97,11 @@ public:
 
 private:
 
+#ifdef AUI_GS_BETTER_LOGGING
+	void LogGrandStrategies(const FStaticVector< int, 5, true, c_eCiv5GameplayDLL >& /*vGrandStrategyPriorities*/);
+#else
 	void LogGrandStrategies(const FStaticVector< int, 5, true, c_eCiv5GameplayDLL >& vGrandStrategyPriorities);
+#endif // AUI_GS_BETTER_LOGGING
 	void LogGuessOtherPlayerGrandStrategy(const FStaticVector< int, 5, true, c_eCiv5GameplayDLL >& vGrandStrategyPriorities, PlayerTypes ePlayer);
 
 	CvPlayer* m_pPlayer;

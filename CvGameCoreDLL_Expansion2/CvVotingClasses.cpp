@@ -868,7 +868,11 @@ CvString CvVoterDecision::GetVotesAsText(CvLeague* pLeague)
 	}
 
 	std::stable_sort(vVoteText.begin(), vVoteText.end(), LeagueHelpers::VoteTextSorter());
+#ifdef AUI_FAST_COMP
+	int iNumToShow = FASTMIN(16, (int)vVoteText.size());
+#else
 	int iNumToShow = MIN(16, (int)vVoteText.size());
+#endif // AUI_FAST_COMP
 	for (int i = 0; i < iNumToShow; i++)
 	{
 		s += vVoteText[i].sText;
@@ -3020,7 +3024,11 @@ int CvLeague::GetNumResolutionsEverEnacted() const
 
 int CvLeague::GetNumProposersPerSession() const
 {
+#ifdef AUI_FAST_COMP
+	int iProposers = FASTMIN(LeagueHelpers::PROPOSERS_PER_SESSION, GetNumMembers());
+#else
 	int iProposers = MIN(LeagueHelpers::PROPOSERS_PER_SESSION, GetNumMembers());
+#endif // AUI_FAST_COMP
 	return iProposers;
 }
 
@@ -3798,7 +3806,11 @@ float CvLeague::GetContributionTierThreshold(ContributionTier eTier, LeagueProje
 					iBestContribution = iContribution;
 				}
 			}
+#ifdef AUI_FAST_COMP
+			fThreshold = FASTMAX((float)iBestContribution, GC.getLEAGUE_PROJECT_REWARD_TIER_2_THRESHOLD() * GetProjectCostPerPlayer(eLeagueProject));
+#else
 			fThreshold = MAX((float)iBestContribution, GC.getLEAGUE_PROJECT_REWARD_TIER_2_THRESHOLD() * GetProjectCostPerPlayer(eLeagueProject));
+#endif // AUI_FAST_COMP
 			break;
 		}
 	default:
@@ -4621,7 +4633,11 @@ CvString CvLeague::GetProjectProgressDetails(LeagueProjectTypes eProject, Player
 	if (eObserver != NO_PLAYER && IsProjectActive(eProject))
 	{
 		int iPercentCompleted = (int) (((float)GetProjectProgress(eProject) / (float)GetProjectCost(eProject)) * 100);
+#ifdef AUI_FAST_COMP
+		iPercentCompleted = FASTMIN(100, iPercentCompleted);
+#else
 		iPercentCompleted = MIN(100, iPercentCompleted);
+#endif // AUI_FAST_COMP
 		Localization::String sTemp = Localization::Lookup("TXT_KEY_LEAGUE_PROJECT_POPUP_PROGRESS_COST");
 		sTemp << iPercentCompleted;
 		sTemp << GetMemberContribution(eObserver, eProject) / 100;
@@ -5989,7 +6005,11 @@ void CvLeague::NotifyProjectProgress(LeagueProjectTypes eProject)
 					if (pNotifications)
 					{
 						int iPercentCompleted = (int) (((float)GetProjectProgress(eProject) / (float)GetProjectCost(eProject)) * 100);
+#ifdef AUI_FAST_COMP
+						iPercentCompleted = FASTMIN(100, iPercentCompleted);
+#else
 						iPercentCompleted = MIN(100, iPercentCompleted);
+#endif // AUI_FAST_COMP
 
 						Localization::String sSummary = Localization::Lookup("TXT_KEY_NOTIFICATION_LEAGUE_PROJECT_PROGRESS");
 						sSummary << pInfo->GetDescriptionKey();
@@ -6057,7 +6077,11 @@ void CvLeague::CheckProjectsProgress()
 				else
 				{
 					int iPercentCompleted = (int) (((float)iTotal / (float)iNeeded) * 100);
+#ifdef AUI_FAST_COMP
+					iPercentCompleted = FASTMIN(100, iPercentCompleted);
+#else
 					iPercentCompleted = MIN(100, iPercentCompleted);
+#endif // AUI_FAST_COMP
 
 					if (!it->bProgressWarningSent && iPercentCompleted >= LeagueHelpers::PROJECT_PROGRESS_PERCENT_WARNING)
 					{
@@ -6873,8 +6897,13 @@ void CvGameLeagues::FoundLeague(PlayerTypes eFounder)
 				}
 			}
 			// In case the game era is actually before or after the triggers in the database
+#ifdef AUI_FAST_COMP
+			EraTypes eGoverningEraTrigger = (EraTypes) FASTMAX((int)LeagueHelpers::GetGameEraForTrigger(), (int)eEarliestEraTrigger);
+			eGoverningEraTrigger = (EraTypes)FASTMIN((int)eGoverningEraTrigger, (int)eLatestEraTrigger);
+#else
 			EraTypes eGoverningEraTrigger = (EraTypes) MAX((int)LeagueHelpers::GetGameEraForTrigger(), (int)eEarliestEraTrigger);
 			eGoverningEraTrigger = (EraTypes) MIN((int)eGoverningEraTrigger, (int)eLatestEraTrigger);
+#endif // AUI_FAST_COMP
 
 			// Find which special session info this league begins at
 			LeagueSpecialSessionTypes eGoverningSpecialSession = NO_LEAGUE_SPECIAL_SESSION;
@@ -7818,6 +7847,7 @@ void CvLeagueAI::DoVoteCommitments(CvLeague* pLeague)
 // How much do we like this vote commitment (either from us to someone else, or from someone else to us)?
 CvLeagueAI::DesireLevels CvLeagueAI::EvaluateVoteForTrade(int iResolutionID, int iVoteChoice, int iNumVotes, bool bRepeal)
 {
+	DEBUG_VARIABLE(iNumVotes);
 	DesireLevels eValue = DESIRE_NEVER;
 	
 	if (GC.getGame().GetGameLeagues()->GetNumActiveLeagues() > 0)
@@ -8244,6 +8274,33 @@ CvLeagueAI::DiplomatUsefulnessLevels CvLeagueAI::GetDiplomatUsefulnessAtCiv(Play
 	DiplomatUsefulnessLevels eUsefulness = DIPLOMAT_USEFULNESS_NONE;
 
 	int iScore = 0;
+#ifdef AUI_VOTING_TWEAKED_DIPLOMAT_USEFULNESS
+	if (EvaluateAlignment(ePlayer) >= ALIGNMENT_NEUTRAL)
+	{
+		iScore += 1;
+	}
+	if (GetPlayer()->GetDiplomacyAI()->IsGoingForCultureVictory())
+	{
+		iScore += 1;
+	}
+	if (GetExtraVotesPerDiplomat() > 0)
+	{
+		iScore = 3;
+	}
+
+	if (iScore >= 3)
+	{
+		eUsefulness = DIPLOMAT_USEFULNESS_HIGH;
+	}
+	else if (iScore >= 2)
+	{
+		eUsefulness = DIPLOMAT_USEFULNESS_MEDIUM;
+	}
+	else if (iScore >= 1)
+	{
+		eUsefulness = DIPLOMAT_USEFULNESS_LOW;
+	}
+#else
 	if (GetExtraVotesPerDiplomat() > 0)
 	{
 		iScore += 1;
@@ -8261,6 +8318,7 @@ CvLeagueAI::DiplomatUsefulnessLevels CvLeagueAI::GetDiplomatUsefulnessAtCiv(Play
 	{
 		eUsefulness = DIPLOMAT_USEFULNESS_LOW;
 	}
+#endif // AUI_VOTING_TWEAKED_DIPLOMAT_USEFULNESS
 	
 	return eUsefulness;
 }
@@ -8627,7 +8685,11 @@ void CvLeagueAI::FindBestVoteChoices(CvEnactProposal* pProposal, VoteConsiderati
 	{
 		VoteConsideration consideration(/*bEnact*/ true, pProposal->GetID(), vChoices[i]);
 		int iScore = ScoreVoteChoice(pProposal, vChoices[i]);
+#ifdef AUI_FAST_COMP
+		iScore = FASTMAX(iScore, 0); // No negative weights
+#else
 		iScore = MAX(iScore, 0); // No negative weights
+#endif // AUI_FAST_COMP
 		vScoredChoices.push_back(consideration, iScore);
 	}
 
@@ -8673,7 +8735,11 @@ void CvLeagueAI::FindBestVoteChoices(CvRepealProposal* pProposal, VoteConsiderat
 	{
 		VoteConsideration consideration(/*bEnact*/ false, pProposal->GetID(), vChoices[i]);
 		int iScore = ScoreVoteChoice(pProposal, vChoices[i]);
+#ifdef AUI_FAST_COMP
+		iScore = FASTMAX(iScore, 0); // No negative weights
+#else
 		iScore = MAX(iScore, 0); // No negative weights
+#endif // AUI_FAST_COMP
 		vScoredChoices.push_back(consideration, iScore);
 	}
 
@@ -8763,6 +8829,1399 @@ int CvLeagueAI::ScoreVoteChoiceYesNo(CvProposal* pProposal, int iChoice, bool bE
 
 	// How much do we like this choice for this proposal?  Positive is like, negative is dislike.
 	// Evaluate as if we are voting Yes to Enact the proposal.  Post-processing below to fit actual situation.
+#ifdef AUI_VOTING_USE_DOUBLES
+	double dScore = 0;
+
+	// == Proposer Choice ==
+	ResolutionDecisionTypes eProposerDecision = pProposal->GetProposerDecision()->GetType();
+	PlayerTypes eTargetPlayer = NO_PLAYER;
+	if (eProposerDecision == RESOLUTION_DECISION_ANY_MEMBER ||
+		eProposerDecision == RESOLUTION_DECISION_MAJOR_CIV_MEMBER ||
+		eProposerDecision == RESOLUTION_DECISION_OTHER_MAJOR_CIV_MEMBER)
+	{
+		eTargetPlayer = (PlayerTypes) pProposal->GetProposerDecision()->GetDecision();
+	}
+	ResourceTypes eTargetLuxury = NO_RESOURCE;
+	if (eProposerDecision == RESOLUTION_DECISION_ANY_LUXURY_RESOURCE)
+	{
+		CvResourceInfo* pInfo = GC.getResourceInfo((ResourceTypes) pProposal->GetProposerDecision()->GetDecision());
+		if (pInfo && pInfo->getResourceUsage() == RESOURCEUSAGE_LUXURY)
+		{
+			eTargetLuxury = (ResourceTypes) pProposal->GetProposerDecision()->GetDecision();
+		}
+	}
+	ReligionTypes eTargetReligion = NO_RELIGION;
+	if (eProposerDecision == RESOLUTION_DECISION_RELIGION)
+	{
+		eTargetReligion = (ReligionTypes) pProposal->GetProposerDecision()->GetDecision();
+	}
+	PolicyBranchTypes eTargetIdeology = NO_POLICY_BRANCH_TYPE;
+	if (eProposerDecision == RESOLUTION_DECISION_IDEOLOGY)
+	{
+		eTargetIdeology = (PolicyBranchTypes) pProposal->GetProposerDecision()->GetDecision();
+	}
+
+	// == Grand Strategy ==
+#ifdef AUI_GS_PRIORITY_RATIO
+	double dDiploVictoryRatio = GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS"));
+	double dConquestVictoryRatio = GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST"));
+	double dCultureVictoryRatio = GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE"));
+	double dScienceVictoryRatio = GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_SPACESHIP"));
+#else
+	AIGrandStrategyTypes eGrandStrategy = GetPlayer()->GetGrandStrategyAI()->GetActiveGrandStrategy();
+	bool bSeekingDiploVictory = eGrandStrategy == GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS");
+	bool bSeekingConquestVictory = eGrandStrategy == GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	bool bSeekingCultureVictory = eGrandStrategy == GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE");
+	bool bSeekingScienceVictory = eGrandStrategy == GC.getInfoTypeForString("AIGRANDSTRATEGY_SPACESHIP");
+#endif // AUI_GS_PRIORITY_RATIO
+
+	// == Gameplay Effects ==
+	// International Projects
+	if (pProposal->GetEffects()->eLeagueProjectEnabled != NO_LEAGUE_PROJECT)
+	{
+		LeagueProjectTypes eWorldsFair = (LeagueProjectTypes) GC.getInfoTypeForString("LEAGUE_PROJECT_WORLD_FAIR", true);
+		LeagueProjectTypes eInternationalGames = (LeagueProjectTypes) GC.getInfoTypeForString("LEAGUE_PROJECT_WORLD_GAMES", true);
+		LeagueProjectTypes eInternationalSpaceStation = (LeagueProjectTypes) GC.getInfoTypeForString("LEAGUE_PROJECT_INTERNATIONAL_SPACE_STATION", true);
+
+#ifdef AUI_VOTING_TWEAKED_INTERNATIONAL_PROJECTS
+		// Production might
+		int iOurProductionMight = GetPlayer()->calculateProductionMight();
+		int iHighestProductionMight = iOurProductionMight;
+		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+		{
+			PlayerTypes e = (PlayerTypes) i;
+			if (GET_PLAYER(e).isAlive() && !GET_PLAYER(e).isMinorCiv() && !GET_PLAYER(e).isBarbarian())
+			{
+				if (GetPlayer()->GetID() != e)
+				{
+					int iMight = GET_PLAYER(e).calculateProductionMight();
+					if (iMight > iHighestProductionMight)
+					{
+						iHighestProductionMight = iMight;
+					}
+				}
+			}
+		}
+
+		// acts as a boolean
+		int iIsStrongProduction = 0;
+
+#ifdef AUI_FAST_COMP
+		double dProductionMightRatio = (double)iOurProductionMight / (double)FASTMAX(iHighestProductionMight, 1);
+		CvAssertMsg(0.0 <= dProductionMightRatio && dProductionMightRatio <= 1.0, "Error when evaluating delegates for an international project. Please send Anton your save file and version.");
+		dProductionMightRatio = FASTMAX(dProductionMightRatio, 0.0);
+		dProductionMightRatio = FASTMIN(dProductionMightRatio, 1.0);
+#else
+		double dProductionMightRatio = (double)iOurProductionMight / (double)MAX(iHighestProductionMight, 1);
+		CvAssertMsg(0.0 <= dProductionMightRatio && dProductionMightRatio <= 1.0, "Error when evaluating delegates for an international project. Please send Anton your save file and version.");
+		dProductionMightRatio = MAX(dProductionMightRatio, 0.0);
+		dProductionMightRatio = MIN(dProductionMightRatio, 1.0);
+#endif // AUI_FAST_COMP
+
+		if (dProductionMightRatio >= 0.50)
+		{
+			iIsStrongProduction = 1;
+		}
+		if (dProductionMightRatio >= 0.75)
+		{
+			dScore += 40;
+		}
+		else if (dProductionMightRatio < 0.25)
+		{
+			dScore += -40;
+		}
+		else
+		{
+			dScore += -40 + (160.0 * (dProductionMightRatio - 0.25));
+		}
+
+		// Project specific benefits
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (eWorldsFair == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (5.0 * dCultureVictoryRatio) + (15.0 * iIsStrongProduction) + (15.0 * dCultureVictoryRatio * iIsStrongProduction);
+		}
+		else if (eInternationalGames == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (15.0 * dDiploVictoryRatio) + (15.0 * iIsStrongProduction) + (15.0 * dCultureVictoryRatio * iIsStrongProduction);
+		}
+		else if (eInternationalSpaceStation == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (15.0 * dScienceVictoryRatio) + (15.0 * iIsStrongProduction) + (25.0 * dScienceVictoryRatio * iIsStrongProduction);
+		}
+#else
+		if (eWorldsFair == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (bSeekingCultureVictory ? 5.0 : 0.0) + (15.0 * iIsStrongProduction) + ((bSeekingCultureVictory ? 15.0 : 0.0) * iIsStrongProduction);
+		}
+		else if (eInternationalGames == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (bSeekingDiploVictory ? 15.0 : 0.0) + (15.0 * iIsStrongProduction) + ((bSeekingCultureVictory ? 15.0 : 0.0) * iIsStrongProduction);
+		}
+		else if (eInternationalSpaceStation == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			dScore += -5.0 + (bSeekingScienceVictory ? 15.0: 0.0) + (15.0 * iIsStrongProduction) + ((bSeekingScienceVictory ? 25.0 : 0.0) * iIsStrongProduction);
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+#else
+		// Production might
+		int iOurProductionMight = GetPlayer()->calculateProductionMight();
+		int iHigherProductionCivs = 0;
+		int iLowerProductionCivs = 0;
+		int iAliveCivs = 0;
+		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+		{
+			PlayerTypes e = (PlayerTypes) i;
+			if (GET_PLAYER(e).isAlive() && !GET_PLAYER(e).isMinorCiv() && !GET_PLAYER(e).isBarbarian())
+			{
+				iAliveCivs++;
+				if (GetPlayer()->GetID() != e)
+				{
+					int iMight = GET_PLAYER(e).calculateProductionMight();
+					if (iMight > iOurProductionMight)
+					{
+						iHigherProductionCivs++;
+					}
+					else
+					{
+						iLowerProductionCivs++; // Include civs with equal might
+					}
+				}
+			}
+		}
+		bool bStrongProduction = false;
+		if (iAliveCivs > 0)
+		{
+			double dProductionMightRatio = ((double)iAliveCivs - (double)iHigherProductionCivs) / ((double)iAliveCivs);
+			CvAssertMsg(0.0 <= fProductionMightRatio && fProductionMightRatio <= 1.0, "Error when evaluating delegates for an international project. Please send Anton your save file and version.");
+			dProductionMightRatio = MAX(fProductionMightRatio, 0.0);
+			dProductionMightRatio = MIN(fProductionMightRatio, 1.0);
+
+			if (dProductionMightRatio >= 0.75)
+			{
+				dScore += 40;
+				bStrongProduction = true;
+			}
+			else if (dProductionMightRatio >= 0.50)
+			{
+				dScore += 20;
+				bStrongProduction = true;
+			}
+			else if (dProductionMightRatio >= 0.25)
+			{
+				dScore += -20;
+			}
+			else
+			{
+				dScore += -40;
+			}
+		}
+
+		// Project specific benefits
+#ifdef AUI_GS_PRIORITY_RATIO
+		if (eWorldsFair == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bStrongProduction)
+			{
+				dScore += 20.0 * dCultureVictoryRatio;
+			}
+
+			dScore += 10;
+		}
+		else if (eInternationalGames == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bStrongProduction)
+			{
+				fScore += 30.0 * dCultureVictoryRatio;
+			}
+
+			dScore += 10;
+		}
+		else if (eInternationalSpaceStation == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bStrongProduction)
+			{
+				dScore += 40.0 * dScienceVictoryRatio;
+			}
+
+			dScore += 10;
+		}
+#else
+		if (eWorldsFair == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bSeekingCultureVictory && bStrongProduction)
+			{
+				dScore += 30;
+			}
+			else
+			{
+				dScore += 10;
+			}
+		}
+		else if (eInternationalGames == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bSeekingCultureVictory && bStrongProduction)
+			{
+				dScore += 40;
+			}
+			else
+			{
+				dScore += 10;
+			}
+
+		}
+		else if (eInternationalSpaceStation == pProposal->GetEffects()->eLeagueProjectEnabled)
+		{
+			if (bSeekingScienceVictory && bStrongProduction)
+			{
+				dScore += 50;
+			}
+			else
+			{
+				dScore += 10;
+			}
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_VOTING_TWEAKED_INTERNATIONAL_PROJECTS
+	}
+	// Embargo City-States
+	if (pProposal->GetEffects()->bEmbargoCityStates)
+	{
+		// Trade connections
+		int iCSDestinations = 0;
+		int iCSPartners = 0;
+		int iCivEmbargos = 0;
+		int iCivDestinations = 0;
+
+		for (int i = 0; i < MAX_CIV_PLAYERS; i++)
+		{
+			PlayerTypes e = (PlayerTypes) i;
+			if (e != GetPlayer()->GetID() && GET_PLAYER(e).isAlive())
+			{
+				if (GET_PLAYER(e).isMinorCiv())
+				{
+					iCSDestinations++;
+					if (GC.getGame().GetGameTrade()->IsPlayerConnectedToPlayer(GetPlayer()->GetID(), e))
+					{
+						iCSPartners++;
+					}
+				}
+				else if (GC.getGame().GetGameLeagues()->IsTradeEmbargoed(GetPlayer()->GetID(), e))
+				{
+					iCivEmbargos++;
+				}
+				else
+				{
+					iCivDestinations += GET_PLAYER(e).getNumCities();
+				}
+			}
+		}
+
+#ifdef AUI_VOTING_TWEAKED_EMBARGO_MINOR_CIVS
+		// Adjusts score change based on how many city states there are
+		double dCityStateCountModifier = 1.0;
+#ifdef AUI_MINOR_CIV_RATIO
+		const double dCityStateDeviation = 1.0 + log(GC.getGame().getCurrentMinorCivDeviation());
+		// Calculation is more complex than for Policies or Beliefs because we only ever want it to be 0 when there are no city states.
+		if (dCityStateDeviation >= exp(-1.0))
+		{
+			dCityStateCountModifier = dCityStateDeviation;
+		}
+		else
+		{
+			dCityStateCountModifier = exp(dCityStateDeviation);
+		}
+#endif // AUI_MINOR_CIV_RATIO
+
+		// Would we lose active CS trade routes?
+		if (iCSPartners > 0)
+		{
+#ifdef AUI_FAST_COMP
+			dScore += FASTMAX(-50, iCSPartners * -15) * dCityStateCountModifier;
+#else
+			dScore += MAX(-50, iCSPartners * -15) * dCityStateCountModifier;
+#endif // AUI_FAST_COMP
+		}
+		else
+		{
+			// Make sure the player actually has some trade connections before applying the positive default score
+			CvGameTrade* pTrade = GC.getGame().GetGameTrade();
+			for (uint ui = 0; ui < pTrade->m_aTradeConnections.size(); ui++)
+			{
+				TradeConnection* pConnection = &(pTrade->m_aTradeConnections[ui]);
+
+				if (pConnection->m_eOriginOwner == m_pPlayer->GetID())
+				{
+					dScore += 25 * dCityStateCountModifier;
+					break;
+				}
+			}
+		}
+
+		// Can we trade with any major civs?
+		if (iCivDestinations <= 0)
+		{
+			dScore += -50 * dCityStateCountModifier;
+		}
+		else
+		{
+			// Based on estimates, would we still have enough valid trade routes if this passed?
+			int iPossibleRoutesAfter = iCivDestinations * GetPlayer()->getNumCities();
+			if ((iPossibleRoutesAfter / 3) < (int) GetPlayer()->GetTrade()->GetNumTradeRoutesPossible())
+			{
+				dScore += -40 * dCityStateCountModifier;
+			}
+		}
+
+		// Player Trait making routes to them valuable (Morocco)
+		for (int i = 0; i < NUM_YIELD_TYPES; i++)
+		{
+			YieldTypes e = (YieldTypes) i;
+			if (GetPlayer()->GetPlayerTraits()->GetYieldChangeIncomingTradeRoute(e) > 0)
+			{
+				dScore += -40 * dCityStateCountModifier;
+				break;
+			}
+		}
+
+		// Player Trait gives us extra routes, embargoes are bad for business (Venice)
+		if (GetPlayer()->GetPlayerTraits()->GetNumTradeRoutesModifier() > 0)
+		{
+			dScore += -20 * dCityStateCountModifier;
+		}
+
+		// Do we have a policy that benefits from CS trade routes?
+		int iPolicy;
+		CvPolicyEntry* entry;
+		int iDivider = 1;
+		for (iPolicy = 0; iPolicy < GetPlayer()->GetPlayerPolicies()->GetPolicies()->GetNumPolicies(); iPolicy++)
+		{
+			entry = GetPlayer()->GetPlayerPolicies()->GetPolicies()->GetPolicyEntry(iPolicy);
+			if ((entry) && (GetPlayer()->GetPlayerPolicies()->HasPolicy(static_cast<PolicyTypes>(iPolicy))
+				|| GetPlayer()->GetPlayerPolicies()->IsPolicyBranchUnlocked(static_cast<PolicyBranchTypes>(entry->GetPolicyBranchType()))))
+			{
+				// If the player doesn't have the policy, but has the policy's branch unlocked, score should still be adjusted, but by a much smaller amount
+				iDivider = 1;
+				if (!(GetPlayer()->GetPlayerPolicies()->HasPolicy(static_cast<PolicyTypes>(iPolicy))))
+				{
+					iDivider = 2;
+				}
+
+				if (entry->GetProtectedMinorPerTurnInfluence() > 0)
+				{
+#ifdef AUI_GS_PRIORITY_RATIO
+					dScore += (-20 - 40 * dDiploVictoryRatio) * dCityStateCountModifier / (double)iDivider;
+#else
+					dScore += (-20 - (bSeekingDiploVictory ? 40 : 0)) * dCityStateCountModifier / (double)iDivider;
+#endif // AUI_GS_PRIORITY_RATIO
+				}
+				if (entry->GetCityStateTradeChange() > 0)
+				{
+					dScore += -40 * dCityStateCountModifier / (double)iDivider;
+				}
+			}
+		}
+
+		// Can we build any buildings (or do we have any) that increase our CS trade route yield? (eg. Germany's Hanse)
+		for (int iI = 0; iI < GC.getNumBuildingClassInfos(); iI++)
+		{
+			BuildingTypes eBuilding = (BuildingTypes)m_pPlayer->getCivilizationInfo().getCivilizationBuildings(iI);
+			if(eBuilding != NO_BUILDING)
+			{
+				CvBuildingEntry* pBuildingEntry = GC.GetGameBuildings()->GetEntry(eBuilding);
+				if(pBuildingEntry && pBuildingEntry->GetCityStateTradeRouteProductionModifier() > 0)
+				{
+					// Necessary building has been found, loop through cities to see if we have any where we have it or can build it
+					int iLoop;
+					CvCity* pLoopCity;
+					for (pLoopCity = GET_PLAYER(m_pPlayer->GetID()).firstCity(&iLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(m_pPlayer->GetID()).nextCity(&iLoop))
+					{
+						if (pLoopCity->canConstruct(eBuilding, false, false, true) || (pLoopCity->GetCityBuildings()->GetNumBuilding(eBuilding) > 0))
+						{
+							dScore += -40 * dCityStateCountModifier;
+							goto loopEnd;
+						}
+					}
+				}
+			}
+		}
+	loopEnd:;
+#else
+		// Would we lose active CS trade routes?
+		if (iCSPartners > 0)
+		{
+			dScore += MAX(-50, iCSPartners * -15);
+		}
+		else
+		{
+			dScore += 25;
+
+		}
+
+		// Can we trade with any major civs?
+		if (iCivDestinations <= 0)
+		{
+			dScore += -50;
+		}
+		else
+		{
+			// Based on estimates, would we still have enough valid trade routes if this passed?
+			int iPossibleRoutesAfter = iCivDestinations * GetPlayer()->getNumCities();
+			if ((iPossibleRoutesAfter / 3) < (int) GetPlayer()->GetTrade()->GetNumTradeRoutesPossible())
+			{
+				dScore += -40;
+
+			}
+		}
+
+		// Player Trait making routes to them valuable (Morocco)
+		for (int i = 0; i < NUM_YIELD_TYPES; i++)
+		{
+			YieldTypes e = (YieldTypes) i;
+			if (GetPlayer()->GetPlayerTraits()->GetYieldChangeIncomingTradeRoute(e) > 0)
+			{
+				dScore += -40;
+
+				break;
+			}
+		}
+
+		// Player Trait gives us extra routes, embargoes are bad for business (Venice)
+		if (GetPlayer()->GetPlayerTraits()->GetNumTradeRoutesModifier() > 0)
+		{
+			dScore += -20;
+		}
+#endif // AUI_VOTING_TWEAKED_EMBARGO_MINOR_CIVS
+	}
+	// Embargo
+	if (pProposal->GetEffects()->bEmbargoPlayer)
+	{
+		CvAssertMsg(eTargetPlayer != NO_PLAYER, "Evaluating an embargo on NO_PLAYER. Please send Anton your save file and version.");
+		// Major Civ relations
+		if (eTargetPlayer == GetPlayer()->GetID())
+		{
+			dScore += -100;
+		}
+		else if (GET_PLAYER(eTargetPlayer).getTeam() == GetPlayer()->getTeam())
+		{
+			dScore += -70;
+		}
+		else if (!GET_PLAYER(eTargetPlayer).isMinorCiv())
+		{
+			ThreatTypes eWarmongerThreat = GetPlayer()->GetDiplomacyAI()->GetWarmongerThreat(eTargetPlayer);
+			MajorCivOpinionTypes eOpinion = GetPlayer()->GetDiplomacyAI()->GetMajorCivOpinion(eTargetPlayer);
+			MajorCivApproachTypes eApproach = GetPlayer()->GetDiplomacyAI()->GetMajorCivApproach(eTargetPlayer, /*bHideTrueFeelings*/ true);
+			if (GET_TEAM(GetPlayer()->getTeam()).isAtWar(GET_PLAYER(eTargetPlayer).getTeam()))
+			{
+				dScore += 70;
+			}
+			else if (eWarmongerThreat >= THREAT_SEVERE)
+			{
+				dScore += 40;
+			}
+			else if (eOpinion < MAJOR_CIV_OPINION_NEUTRAL || eApproach < MAJOR_CIV_APPROACH_GUARDED)
+			{
+				dScore += 20;
+			}
+			else
+			{
+				dScore += -30;
+			}
+
+			// Trade connections
+			if (GC.getGame().GetGameTrade()->IsPlayerConnectedToPlayer(GetPlayer()->GetID(), eTargetPlayer))
+			{
+				int iFactor = -10;
+#ifdef AUI_FAST_COMP
+				dScore += FASTMAX(-40, GC.getGame().GetGameTrade()->CountNumPlayerConnectionsToPlayer(GetPlayer()->GetID(), eTargetPlayer) * iFactor);
+#else
+				dScore += MAX(-40, GC.getGame().GetGameTrade()->CountNumPlayerConnectionsToPlayer(GetPlayer()->GetID(), eTargetPlayer) * iFactor);
+#endif // AUI_FAST_COMP
+			}
+
+			// Player Trait making routes to them valuable (Morocco)
+			for (int i = 0; i < NUM_YIELD_TYPES; i++)
+			{
+				YieldTypes e = (YieldTypes) i;
+				if (GetPlayer()->GetPlayerTraits()->GetYieldChangeIncomingTradeRoute(e) > 0)
+				{
+					dScore += -20;
+					break;
+				}
+			}
+
+			// Player Trait gives us extra routes, embargoes are bad for business (Venice)
+			if (GetPlayer()->GetPlayerTraits()->GetNumTradeRoutesModifier() > 0)
+			{
+				dScore += -20;
+			}
+		}
+	}
+	// Ban Luxury
+	if (pProposal->GetEffects()->bNoResourceHappiness)
+	{
+		CvAssertMsg(eTargetLuxury != NO_RESOURCE, "Evaluating banning Happiness for NO_RESOURCE. Please send Anton your save file and version.");
+
+		// What other major civs have this resource?
+		int iOtherPlayerResourceFactor = 0;
+#ifndef AUI_VOTING_TWEAKED_BAN_LUXURY
+		bool bOwnedByAnyPlayer = false;
+#endif // AUI_VOTING_TWEAKED_BAN_LUXURY
+		for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+		{
+			PlayerTypes e = (PlayerTypes) i;
+			if (e != GetPlayer()->GetID() && GET_PLAYER(e).isAlive() && !GET_PLAYER(e).isMinorCiv() && GET_TEAM(GetPlayer()->getTeam()).isHasMet(GET_PLAYER(e).getTeam()))
+			{
+				if (GET_PLAYER(e).getNumResourceTotal(eTargetLuxury) > 0)
+				{
+#ifndef AUI_VOTING_TWEAKED_BAN_LUXURY
+					bOwnedByAnyPlayer = true;
+#endif // AUI_VOTING_TWEAKED_BAN_LUXURY
+					MajorCivOpinionTypes eOpinion = GetPlayer()->GetDiplomacyAI()->GetMajorCivOpinion(e);
+					if (GET_TEAM(GetPlayer()->getTeam()).isAtWar(GET_PLAYER(e).getTeam()))
+					{
+						iOtherPlayerResourceFactor += -3;
+					}
+					else if (GetPlayer()->GetDiplomacyAI()->IsDoFAccepted(e) || GetPlayer()->getTeam() == GET_PLAYER(e).getTeam())
+					{
+						iOtherPlayerResourceFactor += 3;
+					}
+#ifdef AUI_VOTING_TWEAKED_BAN_LUXURY
+					else
+					{
+						iOtherPlayerResourceFactor += (int)eOpinion - MAJOR_CIV_OPINION_NEUTRAL;
+					}
+#else
+					else if (eOpinion <= MAJOR_CIV_OPINION_COMPETITOR)
+					{
+						if (eOpinion == MAJOR_CIV_OPINION_COMPETITOR)
+						{
+							iOtherPlayerResourceFactor += -1;
+						}
+						else
+						{
+							iOtherPlayerResourceFactor += -2;
+						}
+					}
+					else if (eOpinion >= MAJOR_CIV_OPINION_FAVORABLE)
+					{
+						if (eOpinion == MAJOR_CIV_OPINION_FAVORABLE)
+						{
+							iOtherPlayerResourceFactor += 1;
+						}
+						else
+						{
+							iOtherPlayerResourceFactor += 2;
+						}
+					}
+#endif // AUI_VOTING_TWEAKED_BAN_LUXURY
+				}
+			}
+		}
+#ifdef AUI_VOTING_TWEAKED_BAN_LUXURY
+		dScore += (iOtherPlayerResourceFactor < 0 ? 1 : -1) * 10.0 * sqrt((double)abs(iOtherPlayerResourceFactor));
+
+		// Do we have this resource?
+		if (GetPlayer()->getNumResourceTotal(eTargetLuxury) > 0)
+		{
+			int iHappinessFromResource = GetPlayer()->GetHappinessFromLuxury(eTargetLuxury);
+			// The resource is already banned, so happiness from it needs to be fetched from Infos
+			if (iHappinessFromResource == 0)
+			{
+				CvResourceInfo* pkResourceInfo = GC.getResourceInfo(eTargetLuxury);
+				if (pkResourceInfo)
+				{
+					iHappinessFromResource = pkResourceInfo->getHappiness();
+				}
+			}
+			// Resource bonus from Minors, and this is a Luxury we're getting from one (Policies, etc.)
+			if (GetPlayer()->IsMinorResourceBonus() && GetPlayer()->getResourceFromMinors(eTargetLuxury) > 0)
+			{
+				iHappinessFromResource *= /*150*/ GC.getMINOR_POLICY_RESOURCE_HAPPINESS_MULTIPLIER();
+				iHappinessFromResource /= 100;
+			}
+			iHappinessFromResource += MAX(GetPlayer()->GetHappinessFromResourceVariety() - GC.getHAPPINESS_PER_EXTRA_LUXURY(), 0);
+			iHappinessFromResource += GetPlayer()->GetExtraHappinessPerLuxury();
+			dScore += -7.5 * iHappinessFromResource;
+			if (GetPlayer()->GetExcessHappiness() <= iHappinessFromResource)
+			{
+				dScore += -20.0 * pow(2.0, 1.0 - (GetPlayer()->GetExcessHappiness() - iHappinessFromResource) / 10.0);
+			}			
+		}
+		else if (GetPlayer()->IsEmpireUnhappy())
+		{
+			dScore += -10 * pow(2.0, 1.0 - GetPlayer()->GetExcessHappiness() / 10.0);
+		}
+		if (GetPlayer()->getResourceInOwnedPlots(eTargetLuxury) > 0)
+		{
+			dScore += -20;
+		}
+#else
+		if (iOtherPlayerResourceFactor > 0)
+		{
+			// Our friends have this resource
+			dScore += -10;
+			if (iOtherPlayerResourceFactor > 3)
+			{
+				dScore += -10;
+			}
+		}
+		else if (iOtherPlayerResourceFactor < 0)
+		{
+			// Our enemies have this resource
+			dScore += 10;
+			if (iOtherPlayerResourceFactor < -3)
+			{
+				dScore += 10;
+			}
+		}
+
+		// Do we have this resource?
+		if (GetPlayer()->getNumResourceTotal(eTargetLuxury) > 0)
+		{
+			bOwnedByAnyPlayer = true;
+			dScore += -30;
+			if (GetPlayer()->getResourceInOwnedPlots(eTargetLuxury) > 0)
+			{
+				dScore += -20;
+
+			}
+			if (GetPlayer()->IsEmpireUnhappy())
+			{
+				dScore += -20;
+			}
+		}
+		else
+		{
+			if (GetPlayer()->getResourceInOwnedPlots(eTargetLuxury) > 0)
+			{
+				dScore += -20;
+			}
+			else
+			{
+				dScore += 15;
+			}
+		}
+
+		if (!bOwnedByAnyPlayer)
+		{
+			// Hard set to 0 if nobody owns it.  No effect, so we don't care.
+			dScore = 0;
+		}
+#endif // AUI_VOTING_TWEAKED_BAN_LUXURY
+	}
+	// Standing Army Tax
+	if (pProposal->GetEffects()->iUnitMaintenanceGoldPercent != 0)
+	{
+#ifndef AUI_VOTING_TWEAKED_STANDING_ARMY
+		int iFactor = (pProposal->GetEffects()->iUnitMaintenanceGoldPercent > 0) ? 1 : -1;
+#endif
+#ifdef AUI_GS_PRIORITY_RATIO
+		dScore += -40 * dConquestVictoryRatio;
+#else
+		if (bSeekingConquestVictory)
+		{
+			dScore += -40 * iFactor;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+
+		// What is the ratio of our current maintenance costs to our gross GPT?
+		int iUnitMaintenance = GetPlayer()->GetTreasury()->GetExpensePerTurnUnitMaintenance();
+		int iGPT = GetPlayer()->GetTreasury()->CalculateGrossGold();
+		double dRatio = ((double)iUnitMaintenance / (double)iGPT);
+#ifdef AUI_VOTING_TWEAKED_STANDING_ARMY
+		dScore += (-20 - 70.0 * sqrt(dRatio)) * (double)pProposal->GetEffects()->iUnitMaintenanceGoldPercent / 25.0;
+#else
+		if ((iGPT - iUnitMaintenance) < 0)
+		{
+			dScore += -50 * iFactor;
+		}
+		else if (dRatio >= 0.5)
+		{
+			dScore += -40 * iFactor;
+		}
+		else if (dRatio >= 0.2)
+		{
+			dScore += -15 * iFactor;
+		}
+		else
+		{
+			dScore += 15 * iFactor;
+		}
+#endif
+	}
+	// Scholars in Residence
+	if (pProposal->GetEffects()->iMemberDiscoveredTechMod != 0)
+	{
+		double dTechRatio = GetPlayer()->GetPlayerTechs()->GetTechAI()->GetTechRatio();
+		dTechRatio = (dTechRatio - 0.5) * 2.0; // -1.0 if in first, 1.0 if in last
+#ifdef AUI_VOTING_TWEAKED_SCHOLARS_IN_RESIDENCE
+		// adjust fTechRatio in case value is not the expected -20% cost
+		dTechRatio *= (double)pProposal->GetEffects()->iMemberDiscoveredTechMod / 20.0;
+
+		// How are we doing in terms of scientific progress overall, not just compared to other civs?
+		double dOverallTechStatus = (double)(GET_TEAM(m_pPlayer->getTeam()).GetTeamTechs()->GetNumTechsKnown() * GC.getGame().getEstimateEndTurn()) /
+			(double)(m_pPlayer->GetPlayerTechs()->GetTechs()->GetNumTechs() * GC.getGame().getElapsedGameTurns());
+
+		// if AIs are behind in tech compared to planned progress, score gets boosted so future techs get researched faster
+		dTechRatio += -2.0/3.0 * log(dOverallTechStatus);
+		// if congress is not the UN and we dislike the proposal, add in extra score based on AI's plan for diplomatic victory
+		if (!GC.getGame().GetGameLeagues()->GetActiveLeague()->IsUnitedNations() && dTechRatio < 0)
+		{
+#ifdef AUI_FAST_COMP
+#ifdef AUI_GS_PRIORITY_RATIO
+			dTechRatio = FASTMIN(dTechRatio + 0.5 / dOverallTechStatus * FASTMAX(0.0, dDiploVictoryRatio - sqrt(dConquestVictoryRatio * dScienceVictoryRatio)), 0.0);
+#else
+			dTechRatio = FASTMIN(dTechRatio + (bSeekingDiploVictory ? 0.5 : 0), 0.0);
+#endif // AUI_GS_PRIORITY_RATIO
+#else
+#ifdef AUI_GS_PRIORITY_RATIO
+			dTechRatio = MIN(dTechRatio + 0.5 / dOverallTechStatus * MAX(0.0, dDiploVictoryRatio - sqrt(dConquestVictoryRatio * dScienceVictoryRatio)), 0.0);
+#else
+			dTechRatio = MIN(dTechRatio + (bSeekingDiploVictory ? 0.5 : 0), 0.0);
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_FAST_COMP
+		}
+
+		// Score difference is -30 at -1.0 tech ratio, 50 at 1.0 tech ratio; difference between vanilla is that it is now exponential instead of linear
+#ifdef AUI_GS_PRIORITY_RATIO
+		double dFactor = 30 * sqrt(5.0 / 3.0) * pow(sqrt(5.0 / 3.0), dTechRatio) * (1.0 + dScienceVictoryRatio);
+#else
+		double dFactor = 30 * sqrt(5.0 / 3.0) * pow(sqrt(5.0 / 3.0), dTechRatio);
+		fFactor *= (bSeekingScienceVictory ? 2 : 1);
+#endif // AUI_GS_PRIORITY_RATIO
+		dScore += dTechRatio * dFactor;
+#else
+
+		// We are better than average
+		if (dTechRatio < 0.0)
+		{
+			int iFactor = 30;
+			dScore += dTechRatio * iFactor;
+			if (bSeekingScienceVictory)
+			{
+				dScore += -30;
+			}
+		}
+		// At or worse than average
+		else
+		{
+			int iFactor = 50;
+			dScore += dTechRatio * iFactor;
+			if (bSeekingScienceVictory)
+			{
+				dScore += 40;
+			}
+		}
+#endif // AUI_VOTING_TWEAKED_SCHOLARS_IN_RESIDENCE
+	}
+	// Cultural Heritage Sites
+	if (pProposal->GetEffects()->iCulturePerWonder != 0)
+	{
+		int iNumWonders = GetPlayer()->GetNumWonders();
+		double dTempScore = -50;
+		if (iNumWonders > 0)
+		{
+#ifdef AUI_GS_PRIORITY_RATIO
+			double dFactor = 15 + 5 * dCultureVictoryRatio;
+#else
+			double dFactor = 15 + (bSeekingCultureVictory ? 5 : 0);
+#endif // AUI_GS_PRIORITY_RATIO
+			dTempScore += iNumWonders * dFactor;
+		}
+#ifdef AUI_FAST_COMP
+		dScore += FASTMIN(70.0, dTempScore);
+#else
+		dScore += MIN(70.0, dTempScore);
+#endif // AUI_FAST_COMP
+	}
+	// Natural Heritage Sites
+	if (pProposal->GetEffects()->iCulturePerNaturalWonder != 0)
+	{
+		int iNumNaturalWonders = GetPlayer()->GetNumNaturalWondersInOwnedPlots();
+		double dTempScore = -35;
+		if (iNumNaturalWonders > 0)
+		{
+#ifdef AUI_GS_PRIORITY_RATIO
+			double dFactor = 15 + 5.0 * dCultureVictoryRatio;
+#else
+			double dFactor = 15 + (bSeekingCultureVictory ? 5 : 0);
+#endif // AUI_GS_PRIORITY_RATIO
+			dTempScore += iNumNaturalWonders * dFactor;
+		}
+#ifdef AUI_FAST_COMP
+		dScore += FASTMIN(70.0, dTempScore);
+#else
+		dScore += MIN(70.0, dTempScore);
+#endif // AUI_FAST_COMP
+	}
+	// Nuclear Non-Proliferation
+	if (pProposal->GetEffects()->bNoTrainingNuclearWeapons)
+	{
+#ifdef AUI_GS_PRIORITY_RATIO
+			dScore += 35 - 85 * dConquestVictoryRatio;
+#else
+		if (bSeekingConquestVictory)
+		{
+			dScore += -50;
+		}
+		else
+		{
+			dScore += 35;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+	}
+	// World Religion
+	if (pProposal->GetEffects()->iVotesForFollowingReligion != 0 ||
+		pProposal->GetEffects()->iHolyCityTourism != 0 ||
+		pProposal->GetEffects()->iReligionSpreadStrengthMod != 0)
+	{
+		CvAssertMsg(eTargetReligion != NO_RELIGION, "Evaluating World Religion for NO_RELIGION. Please send Anton your save file and version.");
+		bool bFoundedReligion = GetPlayer()->GetReligions()->GetReligionCreatedByPlayer() == eTargetReligion;
+		bool bMajorityReligion = GetPlayer()->GetReligions()->HasReligionInMostCities(eTargetReligion);
+
+		if (bMajorityReligion)
+		{
+#ifdef AUI_GS_PRIORITY_RATIO
+			dScore += 40 + 20 * dDiploVictoryRatio;
+#else
+			dScore += 40;
+			if (bSeekingDiploVictory)
+			{
+				dScore += 20;
+			}
+#endif // AUI_GS_PRIORITY_RATIO
+		}
+		else
+		{
+			dScore += -30;
+		}
+
+		const CvReligion* pkTargetReligion = GC.getGame().GetGameReligions()->GetReligion(eTargetReligion, GetPlayer()->GetID());
+		CvAssertMsg(pkTargetReligion, "Evaluating World Religion for an invalid religion. Please send Anton your save file and version.");
+		if (pkTargetReligion)
+		{
+			CvPlot* pPlot = GC.getMap().plot(pkTargetReligion->m_iHolyCityX, pkTargetReligion->m_iHolyCityY);
+			if(pPlot)
+			{
+				CvCity* pHolyCity = pPlot->getPlotCity();
+				if (pHolyCity && pHolyCity->getOwner() == GetPlayer()->GetID())
+				{
+#ifdef AUI_GS_PRIORITY_RATIO
+					dScore += 10 + 30 * dCultureVictoryRatio;
+#else
+					dScore += 10;
+					if (bSeekingCultureVictory)
+					{
+						dScore += 30;
+					}
+#endif // AUI_GS_PRIORITY_RATIO
+				}
+#ifdef AUI_VOTING_TWEAKED_WORLD_RELIGION
+				else
+				{
+					// Don't let someone going for culture get away with a world religion easily
+					if (GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(pHolyCity->getOwner()) > GUESS_CONFIDENCE_UNSURE)
+					{
+						if (GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE") == GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(pHolyCity->getOwner()))
+						{
+							dScore -= 40;
+						}
+					}
+				}
+#endif // AUI_VOTING_TWEAKED_WORLD_RELIGION
+			}
+		}
+
+		if (bFoundedReligion)
+		{
+			dScore += 40;
+		}
+		else if (GetPlayer()->GetReligions()->GetReligionCreatedByPlayer() != NO_RELIGION && GetPlayer()->GetReligions()->GetReligionCreatedByPlayer() != eTargetReligion)
+		{
+			dScore += -20;
+		}
+	}
+	// World Ideology
+	if (pProposal->GetEffects()->iVotesForFollowingIdeology != 0 ||
+		pProposal->GetEffects()->iOtherIdeologyRebellionMod != 0)
+	{
+		CvAssertMsg(eTargetIdeology != NO_POLICY_BRANCH_TYPE, "Evaluating World Ideology for NO_POLICY_BRANCH_TYPE. Please send Anton your save file and version.");
+		PolicyBranchTypes eOurIdeology = GetPlayer()->GetPlayerPolicies()->GetLateGamePolicyTree();
+#ifdef AUI_VOTING_TWEAKED_WORLD_IDEOLOGY
+		int iPublicOpinionUnhappiness = GetPlayer()->GetCulture()->GetPublicOpinionType();
+		if (eOurIdeology != NO_POLICY_BRANCH_TYPE)
+		{
+			if (eOurIdeology == eTargetIdeology)
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				dScore += 50 + 25 * dDiploVictoryRatio + 25 * iPublicOpinionUnhappiness;
+#else
+				dScore += 50 + 25 * iPublicOpinionUnhappiness;
+				if (bSeekingDiploVictory)
+				{
+					dScore += 25;
+				}
+#endif // AUI_GS_PRIORITY_RATIO
+			}
+			else
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				dScore += -50 - 25 * dDiploVictoryRatio - 25 * (iPublicOpinionUnhappiness + 1);
+#else
+				dScore += -50 - 25 * (iPublicOpinionUnhappiness + 1);
+				if (bSeekingDiploVictory)
+				{
+					dScore += -25;
+				}
+#endif // AUI_GS_PRIORITY_RATIO
+			}
+		}
+		else
+		{
+			int iPressure = 0;
+			int iCivCount = 1;
+			int iWithoutIdeologyCount = 1;
+			// Look at each civ
+			for (int iLoopPlayer = 0; iLoopPlayer < MAX_MAJOR_CIVS; iLoopPlayer++)
+			{
+				CvPlayer &kPlayer = GET_PLAYER((PlayerTypes)iLoopPlayer);
+				if (iLoopPlayer != m_pPlayer->GetID() && kPlayer.isAlive() && !kPlayer.isMinorCiv())
+				{
+					iCivCount++;
+					PolicyBranchTypes eOtherCivIdeology = kPlayer.GetPlayerPolicies()->GetLateGamePolicyTree();
+					if (eOtherCivIdeology != NO_POLICY_BRANCH_TYPE)
+					{
+						int iCulturalDominanceOverUs = kPlayer.GetCulture()->GetInfluenceLevel(m_pPlayer->GetID()) - m_pPlayer->GetCulture()->GetInfluenceLevel((PlayerTypes)iLoopPlayer);
+						if (iCulturalDominanceOverUs > 0)
+						{
+							if (eOtherCivIdeology == eTargetIdeology)
+							{
+								iPressure += iCulturalDominanceOverUs;
+							}
+							else
+							{
+								iPressure -= iCulturalDominanceOverUs;
+							}
+						}
+					}
+					else
+					{
+						iWithoutIdeologyCount++;
+					}
+				}
+			}
+#ifdef AUI_FAST_COMP
+			dScore += FASTMAX(-50.0, FASTMIN(50.0, 10.0 * iPressure * iWithoutIdeologyCount / (double)iCivCount));
+#else
+			dScore += MAX(-50.0, MIN(50.0, 10.0 * iPressure * iWithoutIdeologyCount / (double)iCivCount));
+#endif // AUI_FAST_COMP
+		}
+#else
+		bool bPublicOpinionUnhappiness = GetPlayer()->GetCulture()->GetPublicOpinionUnhappiness() > 0;
+		if (eOurIdeology != NO_POLICY_BRANCH_TYPE)
+		{
+			if (eOurIdeology == eTargetIdeology)
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				dScore += 50 + 25 * dDiploVictoryRatio;
+#else
+				dScore += 50;
+				if (bSeekingDiploVictory)
+				{
+					dScore += 25;
+				}
+#endif // AUI_GS_PRIORITY_RATIO
+				if (bPublicOpinionUnhappiness)
+				{
+					dScore += 25;
+				}
+			}
+			else
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				dScore += -50 - 25 * dDiploVictoryRatio;
+#else
+				dScore += -50;
+				if (bSeekingDiploVictory)
+				{
+					dScore += -25;
+				}
+#endif // AUI_GS_PRIORITY_RATIO
+				if (bPublicOpinionUnhappiness)
+				{
+					dScore += -25;
+				}
+			}
+		}
+#endif // AUI_VOTING_TWEAKED_WORLD_IDEOLOGY
+	}
+
+#ifdef AUI_VOTING_TWEAKED_ARTS_SCIENCES_FUNDING
+	// Arts or Sciences Funding
+	if (pProposal->GetEffects()->iArtsyGreatPersonRateMod != 0 || pProposal->GetEffects()->iScienceyGreatPersonRateMod != 0)
+	{
+		const double dArtsyGreatPersonRateMod = pProposal->GetEffects()->iArtsyGreatPersonRateMod / 33.0;
+		const double dScienceyGreatPersonRateMod = pProposal->GetEffects()->iScienceyGreatPersonRateMod / 33.0;
+
+#ifdef AUI_GS_PRIORITY_RATIO
+		// Ranges from -80 to 80 depending on ratios between grand strategies; Due to Great Merchant, Diplo ratio replaces SS ratio when it is twice as big as SS ratio
+#ifdef AUI_FAST_COMP
+		dScore += 80.0 * (dCultureVictoryRatio * dArtsyGreatPersonRateMod + FASTMAX(dScienceVictoryRatio, dDiploVictoryRatio / 2.0) * dScienceyGreatPersonRateMod);
+#else
+		dScore += 80.0 * (dCultureVictoryRatio * dArtsyGreatPersonRateMod + MAX(dScienceVictoryRatio, dDiploVictoryRatio / 2.0) * dScienceyGreatPersonRateMod);
+#endif // AUI_FAST_COMP
+#else
+		if (bSeekingCultureVictory)
+		{
+			dScore += 80 * dArtsyGreatPersonRateMod;
+		}
+		else if (bSeekingScienceVictory)
+		{
+			dScore += 80 * dScienceyGreatPersonRateMod;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+
+		// Do we have a sciencey Great Person unique unit? (ie. Merchant of Venice)
+
+		bool bScienceyUniqueUnit = false;
+		UnitClassTypes eScienceyUnitClass = (UnitClassTypes) GC.getInfoTypeForString("UNITCLASS_MERCHANT", true);
+		if (eScienceyUnitClass != NO_UNITCLASS)
+		{
+			CvUnitClassInfo* pScienceyUnitClassInfo = GC.getUnitClassInfo(eScienceyUnitClass);
+			if (pScienceyUnitClassInfo)
+			{
+				UnitTypes eScienceyUnit = (UnitTypes) GetPlayer()->getCivilizationInfo().getCivilizationUnits(eScienceyUnitClass);
+				UnitTypes eDefault = (UnitTypes) pScienceyUnitClassInfo->getDefaultUnitIndex();
+				if (eScienceyUnit != eDefault)
+				{
+					bScienceyUniqueUnit = true;
+				}
+			}
+		}
+
+		// Check for other sciencey GP's
+		if (!bScienceyUniqueUnit)
+		{
+			UnitClassTypes eScienceyUnitClass = (UnitClassTypes)GC.getInfoTypeForString("UNITCLASS_SCIENTIST", true);
+			if (eScienceyUnitClass != NO_UNITCLASS)
+			{
+				CvUnitClassInfo* pScienceyUnitClassInfo = GC.getUnitClassInfo(eScienceyUnitClass);
+				if (pScienceyUnitClassInfo)
+				{
+					UnitTypes eScienceyUnit = (UnitTypes)GetPlayer()->getCivilizationInfo().getCivilizationUnits(eScienceyUnitClass);
+					UnitTypes eDefault = (UnitTypes)pScienceyUnitClassInfo->getDefaultUnitIndex();
+					if (eScienceyUnit != eDefault)
+					{
+						bScienceyUniqueUnit = true;
+					}
+				}
+			}
+		}
+		if (!bScienceyUniqueUnit)
+		{
+			UnitClassTypes eScienceyUnitClass = (UnitClassTypes)GC.getInfoTypeForString("UNITCLASS_ENGINEER", true);
+			if (eScienceyUnitClass != NO_UNITCLASS)
+			{
+				CvUnitClassInfo* pScienceyUnitClassInfo = GC.getUnitClassInfo(eScienceyUnitClass);
+				if (pScienceyUnitClassInfo)
+				{
+					UnitTypes eScienceyUnit = (UnitTypes)GetPlayer()->getCivilizationInfo().getCivilizationUnits(eScienceyUnitClass);
+					UnitTypes eDefault = (UnitTypes)pScienceyUnitClassInfo->getDefaultUnitIndex();
+					if (eScienceyUnit != eDefault)
+					{
+						bScienceyUniqueUnit = true;
+					}
+				}
+			}
+		}
+		
+		if (bScienceyUniqueUnit)
+		{
+			dScore += 60.0 * dScienceyGreatPersonRateMod;
+		}
+
+		bool bArtsyUniqueUnit = false;
+		UnitClassTypes eArtsyUnitClass = (UnitClassTypes)GC.getInfoTypeForString("UNITCLASS_ARTIST", true);
+		if (eArtsyUnitClass != NO_UNITCLASS)
+		{
+			CvUnitClassInfo* pArtsyUnitClassInfo = GC.getUnitClassInfo(eArtsyUnitClass);
+			if (pArtsyUnitClassInfo)
+			{
+				UnitTypes eArtsyUnit = (UnitTypes)GetPlayer()->getCivilizationInfo().getCivilizationUnits(eArtsyUnitClass);
+				UnitTypes eDefault = (UnitTypes)pArtsyUnitClassInfo->getDefaultUnitIndex();
+				if (eArtsyUnit != eDefault)
+				{
+					bArtsyUniqueUnit = true;
+				}
+			}
+		}
+		if (!bArtsyUniqueUnit)
+		{
+			UnitClassTypes eArtsyUnitClass = (UnitClassTypes)GC.getInfoTypeForString("UNITCLASS_MUSICIAN", true);
+			if (eArtsyUnitClass != NO_UNITCLASS)
+			{
+				CvUnitClassInfo* pArtsyUnitClassInfo = GC.getUnitClassInfo(eArtsyUnitClass);
+				if (pArtsyUnitClassInfo)
+				{
+					UnitTypes eArtsyUnit = (UnitTypes)GetPlayer()->getCivilizationInfo().getCivilizationUnits(eArtsyUnitClass);
+					UnitTypes eDefault = (UnitTypes)pArtsyUnitClassInfo->getDefaultUnitIndex();
+					if (eArtsyUnit != eDefault)
+					{
+						bArtsyUniqueUnit = true;
+					}
+				}
+			}
+		}
+		if (!bArtsyUniqueUnit)
+		{
+			UnitClassTypes eArtsyUnitClass = (UnitClassTypes)GC.getInfoTypeForString("UNITCLASS_WRITER", true);
+			if (eArtsyUnitClass != NO_UNITCLASS)
+			{
+				CvUnitClassInfo* pArtsyUnitClassInfo = GC.getUnitClassInfo(eArtsyUnitClass);
+				if (pArtsyUnitClassInfo)
+				{
+					UnitTypes eArtsyUnit = (UnitTypes)GetPlayer()->getCivilizationInfo().getCivilizationUnits(eArtsyUnitClass);
+					UnitTypes eDefault = (UnitTypes)pArtsyUnitClassInfo->getDefaultUnitIndex();
+					if (eArtsyUnit != eDefault)
+					{
+						bArtsyUniqueUnit = true;
+					}
+				}
+			}
+		}
+
+		if (bArtsyUniqueUnit)
+		{
+			dScore += 60.0 * dArtsyGreatPersonRateMod;
+		}
+
+		// Do we have a trait that alters sciencey Great Person rate?
+		if (GetPlayer()->GetPlayerTraits()->GetGreatScientistRateModifier() != 0)
+		{
+			dScore += (GetPlayer()->GetPlayerTraits()->GetGreatScientistRateModifier() > 0 ? 60.0f : -60.0f) * dScienceyGreatPersonRateMod;
+		}
+
+		// Do we have a trait that alters artsy Great Person rate?
+		if ((GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatWriterRateModifier() != 0)
+			|| (GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatMusicianRateModifier() != 0)
+			|| (GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatArtistRateModifier() != 0))
+		{
+			const int iGoldenAgeArtsyTotalBonus = GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatWriterRateModifier() 
+				+ GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatMusicianRateModifier()
+				+ GetPlayer()->GetPlayerTraits()->GetGoldenAgeGreatArtistRateModifier();
+			dScore += (iGoldenAgeArtsyTotalBonus > 0 ? 60 : -60) * dArtsyGreatPersonRateMod;
+		}
+
+		// Do we have any policies that alter sciency or artsy Great Person rate?
+		int iPolicy;
+		CvPolicyEntry* entry;
+		double dDivider;
+		for (iPolicy = 0; iPolicy < GetPlayer()->GetPlayerPolicies()->GetPolicies()->GetNumPolicies(); iPolicy++)
+		{
+			entry = GetPlayer()->GetPlayerPolicies()->GetPolicies()->GetPolicyEntry(iPolicy);
+			if ((entry) && (GetPlayer()->GetPlayerPolicies()->HasPolicy(static_cast<PolicyTypes>(iPolicy))
+				|| GetPlayer()->GetPlayerPolicies()->IsPolicyBranchUnlocked(static_cast<PolicyBranchTypes>(entry->GetPolicyBranchType()))))
+			{
+				// If the player doesn't have the policy, but has the policy's branch unlocked, score should still be adjusted, but by a much smaller amount
+				dDivider = 1.0;
+				if (!(GetPlayer()->GetPlayerPolicies()->HasPolicy(static_cast<PolicyTypes>(iPolicy))))
+				{
+					dDivider = 3.0;
+				}
+
+				if (entry->GetGreatMerchantRateModifier() > 0)
+				{
+					dScore += 60 * dScienceyGreatPersonRateMod / dDivider;
+				}
+				if (entry->GetGreatScientistRateModifier() > 0)
+				{
+					dScore += 60 * dScienceyGreatPersonRateMod / dDivider;
+				}
+				// These are 20 because usually a single policy will modify all 3 at once
+				if (entry->GetGreatArtistRateModifier() > 0)
+				{
+					dScore += 20 * dArtsyGreatPersonRateMod / dDivider;
+				}
+				if (entry->GetGreatMusicianRateModifier() > 0)
+				{
+					dScore += 20 * dArtsyGreatPersonRateMod / dDivider;
+				}
+				if (entry->GetGreatWriterRateModifier() > 0)
+				{
+					dScore += 20 * dArtsyGreatPersonRateMod / dDivider;
+				}
+			}
+		}
+	}
+#else
+	// Arts Funding
+	if (pProposal->GetEffects()->iArtsyGreatPersonRateMod > 0 ||
+		pProposal->GetEffects()->iScienceyGreatPersonRateMod < 0)
+	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		dScore += 80.0 * (dCultureVictoryRatio - dScienceVictoryRatio);
+#else
+		if (bSeekingCultureVictory)
+		{
+			dScore += 80;
+		}
+		else if (bSeekingScienceVictory)
+		{
+			dScore += -80;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+
+		// Do we have a sciencey Great Person unique unit? (ie. Merchant of Venice)
+		bool bScienceyUniqueUnit = false;
+		UnitClassTypes eScienceyUnitClass = (UnitClassTypes) GC.getInfoTypeForString("UNITCLASS_MERCHANT", true);
+		if (eScienceyUnitClass != NO_UNITCLASS)
+		{
+			CvUnitClassInfo* pScienceyUnitClassInfo = GC.getUnitClassInfo(eScienceyUnitClass);
+			if (pScienceyUnitClassInfo)
+			{
+				UnitTypes eScienceyUnit = (UnitTypes) GetPlayer()->getCivilizationInfo().getCivilizationUnits(eScienceyUnitClass);
+				UnitTypes eDefault = (UnitTypes) pScienceyUnitClassInfo->getDefaultUnitIndex();
+				if (eScienceyUnit != eDefault)
+				{
+					bScienceyUniqueUnit = true;
+				}
+			}
+		}
+		
+		if (bScienceyUniqueUnit)
+		{
+			dScore += -60;
+		}
+	}
+	// Sciences Funding
+	if (pProposal->GetEffects()->iScienceyGreatPersonRateMod > 0 ||
+		pProposal->GetEffects()->iArtsyGreatPersonRateMod < 0)
+	{
+#ifdef AUI_GS_PRIORITY_RATIO
+		dScore += 80.0 * (dScienceVictoryRatio - dCultureVictoryRatio);
+#else
+		if (bSeekingScienceVictory)
+		{
+			dScore += 80;
+		}
+		else if (bSeekingCultureVictory)
+		{
+			dScore += -80;
+		}
+#endif // AUI_GS_PRIORITY_RATIO
+
+		// Do we have a sciencey Great Person unique unit? (ie. Merchant of Venice)
+		bool bScienceyUniqueUnit = false;
+		UnitClassTypes eScienceyUnitClass = (UnitClassTypes) GC.getInfoTypeForString("UNITCLASS_MERCHANT", true);
+		if (eScienceyUnitClass != NO_UNITCLASS)
+		{
+			CvUnitClassInfo* pScienceyUnitClassInfo = GC.getUnitClassInfo(eScienceyUnitClass);
+			if (pScienceyUnitClassInfo)
+			{
+				UnitTypes eScienceyUnit = (UnitTypes) GetPlayer()->getCivilizationInfo().getCivilizationUnits(eScienceyUnitClass);
+				UnitTypes eDefault = (UnitTypes) pScienceyUnitClassInfo->getDefaultUnitIndex();
+				if (eScienceyUnit != eDefault)
+				{
+					bScienceyUniqueUnit = true;
+				}
+			}
+		}
+
+		if (bScienceyUniqueUnit)
+		{
+			dScore += 60;
+		}
+	}
+#endif // AUI_VOTING_TWEAKED_ARTS_SCIENCES_FUNDING
+
+	// Historical Landmarks
+	if (pProposal->GetEffects()->iGreatPersonTileImprovementCulture != 0 ||
+		pProposal->GetEffects()->iLandmarkCulture != 0)
+	{
+		int iNumGPImprovements = GetPlayer()->getGreatPersonImprovementCount();
+		int iNumLandmarks = 0;
+		ImprovementTypes eLandmark = (ImprovementTypes)GC.getInfoTypeForString("IMPROVEMENT_LANDMARK");
+		if (eLandmark != NO_IMPROVEMENT)
+		{
+			iNumLandmarks += GetPlayer()->getImprovementCount(eLandmark);
+		}
+
+		double dTempScore = -50;
+		if (iNumGPImprovements > 0 || iNumLandmarks > 0)
+		{
+#ifdef AUI_GS_PRIORITY_RATIO
+			double dGPImprovementFactor = 15 + 5 * dCultureVictoryRatio;
+			dTempScore += iNumGPImprovements * dGPImprovementFactor;
+			double dLandmarkFactor = 15 + 5 * dCultureVictoryRatio;
+			dTempScore += iNumLandmarks * dLandmarkFactor;
+#else
+			int iGPImprovementFactor = 15 + (bSeekingCultureVictory ? 5 : 0);
+			fTempScore += iNumGPImprovements * iGPImprovementFactor;
+			int iLandmarkFactor = 15 + (bSeekingCultureVictory ? 5 : 0);
+			fTempScore += iNumLandmarks * iLandmarkFactor;
+#endif
+		}
+#ifdef AUI_FAST_COMP
+		dScore += FASTMIN(70.0, dTempScore);
+#else
+		dScore += MIN(70.0, dTempScore);
+#endif // AUI_FAST_COMP
+	}
+
+	// == Diplomat knowledge, Vote Commitments we secured ==
+
+	// == Alignment with Proposer ==
+	PlayerTypes eProposer = pProposal->GetProposalPlayer();
+	if (dScore > -20 || eProposer == GetPlayer()->GetID())
+	{
+		if (eProposer != NO_PLAYER)
+		{
+			AlignmentLevels eAlignment = EvaluateAlignment(eProposer);
+			switch (eAlignment)
+			{
+			case ALIGNMENT_SELF:
+				dScore += 40;
+				break;
+			case ALIGNMENT_LIBERATOR:
+			case ALIGNMENT_LEADER:
+			case ALIGNMENT_ALLY:
+				dScore += 40;
+				break;
+			case ALIGNMENT_CONFIDANT:
+				dScore += 20;
+				break;
+			case ALIGNMENT_FRIEND:
+				dScore += 10;
+				break;
+			case ALIGNMENT_RIVAL:
+				dScore += -10;
+				break;
+			case ALIGNMENT_HATRED:
+				dScore += -20;
+				break;
+			case ALIGNMENT_ENEMY:
+			case ALIGNMENT_WAR:
+				dScore += -40;
+				break;
+			default:
+				break;
+			}
+		}
+	}
+
+	// == Post-Processing ==
+	if (iChoice == LeagueHelpers::CHOICE_NO)
+	{
+		dScore *= -1; // Flip the score when we are considering NO for these effects
+	}
+	if (!bEnact)
+	{
+		dScore *= -1; // Flip the score when the proposal is to repeal these effects
+	}
+
+	return (int)(dScore + 0.5);
+#else
 	int iScore = 0;
 
 	// == Proposer Choice ==
@@ -9457,6 +10916,7 @@ int CvLeagueAI::ScoreVoteChoiceYesNo(CvProposal* pProposal, int iChoice, bool bE
 	}
 
 	return iScore;
+#endif // AUI_VOTING_USE_DOUBLES
 }
 
 // Score a particular choice on a particular proposal which is a decision between players (ex. Choose Host, World Leader)
@@ -9477,8 +10937,35 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 	int iScore = 0;
 
 	// == Grand Strategy and other factors ==
+#ifndef AUI_GS_PRIORITY_RATIO
 	AIGrandStrategyTypes eGrandStrategy = GetPlayer()->GetGrandStrategyAI()->GetActiveGrandStrategy();
 	bool bSeekingDiploVictory = eGrandStrategy == GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS");
+#endif // AUI_GS_PRIORITY_RATIO
+
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+	CvWeightedVector<PlayerTypes> vLeagueVoteCounts;
+	for (int iLoopPlayer = 0; iLoopPlayer < MAX_MAJOR_CIVS; iLoopPlayer++)
+	{
+		if (pLeague->CanEverVote((PlayerTypes)iLoopPlayer))
+		{
+			vLeagueVoteCounts.push_back((PlayerTypes)iLoopPlayer, pLeague->CalculateStartingVotesForMember((PlayerTypes)iLoopPlayer));
+		}
+	}
+	vLeagueVoteCounts.SortItems();
+	int iVotesGainedOnFail = 0;
+	CvResolutionEntry* pInfo = GC.getResolutionInfo(pProposal->GetType());
+	if (pInfo)
+		iVotesGainedOnFail = pInfo->GetLeadersVoteBonusOnFail();
+	int iScoreForWinner = 0;
+	if (vLeagueVoteCounts.GetElement(0) != eChoicePlayer)
+	{
+#ifdef AUI_FAST_COMP
+		iScoreForWinner = FASTMIN(0, ScoreVoteChoicePlayer(pProposal, vLeagueVoteCounts.GetElement(0), bEnact));
+#else
+		iScoreForWinner = MIN(0, ScoreVoteChoicePlayer(pProposal, vLeagueVoteCounts.GetElement(0), bEnact));
+#endif // AUI_FAST_COMP
+	}
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 
 	// == Diplomatic Victory ==
 	if (pProposal->GetEffects()->bDiplomaticVictory)
@@ -9487,14 +10974,44 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 		if (eAlignment == ALIGNMENT_LIBERATOR)
 		{
 			iScore += 200;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			if (GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(eChoicePlayer) == (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS"))
+			{
+				iScore += 100 * (1 + GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(eChoicePlayer)) / (1 + GUESS_CONFIDENCE_POSITIVE);
+			}
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_LEADER)
 		{
 			iScore += 150;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+#ifdef AUI_GS_PRIORITY_RATIO
+			iScore += int(100 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
+			if (bSeekingDiploVictory)
+			{
+				iScore += 100;
+			}
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_SELF)
 		{
 			iScore += 100;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+#ifdef AUI_GS_PRIORITY_RATIO
+			iScore += int(100 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
+			if (bSeekingDiploVictory)
+			{
+				iScore += 100;
+			}
+#endif // AUI_GS_PRIORITY_RATIO
+			iScore = iScore * (pLeague->CalculateStartingVotesForMember(eChoicePlayer) + iVotesGainedOnFail) / (vLeagueVoteCounts.GetWeight(1) + iVotesGainedOnFail);
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_WAR)
 		{
@@ -9502,12 +11019,19 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 		}
 		else
 		{
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			iScore += -iScoreForWinner;
+#else
 			iScore += -50;
 
+#ifdef AUI_GS_PRIORITY_RATIO
+			iScore += -int(150 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
 			if (bSeekingDiploVictory)
 			{
 				iScore += -150;
 			}
+#endif // AUI_GS_PRIORITY_RATIO
 
 			// Don't hand victory to someone
 			if (pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()) + pLeague->CalculateStartingVotesForMember(eChoicePlayer) + 4
@@ -9515,6 +11039,7 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 			{
 				iScore += -150;
 			}
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 			
 			switch (eAlignment)
 			{
@@ -9539,6 +11064,32 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 			default:
 				break;
 			}
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			if (GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(eChoicePlayer) == (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS"))
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				iScore -= int(100 * (1.0 + GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(eChoicePlayer)) / (1 + GUESS_CONFIDENCE_POSITIVE)
+					* GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
+				iScore -= 100 * (1 + GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(eChoicePlayer)) / (1 + GUESS_CONFIDENCE_POSITIVE)
+					/ (bSeekingDiploVictory ? 1 : 10);
+#endif // AUI_GS_PRIORITY_RATIO
+			}
+			if (pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()) >= vLeagueVoteCounts.GetWeight(0))
+#ifdef AUI_FAST_COMP
+				iScore = FASTMIN(0, iScore);
+#else
+				iScore = MIN(0, iScore);
+#endif // AUI_FAST_COMP
+			iScore = int(iScore * (vLeagueVoteCounts.GetWeight(1) + iVotesGainedOnFail) / double(pLeague->CalculateStartingVotesForMember(eChoicePlayer) + iVotesGainedOnFail) *
+				pow(3.0, 1.0 - double(pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()) + pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID())) /
+				double(pLeague->CalculateStartingVotesForMember(eChoicePlayer) + pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()))) + 0.5);
+#ifdef AUI_FAST_COMP
+			iScore = FASTMIN(FASTMAX(iScore, -500), 300);
+#else
+			iScore = MIN(MAX(iScore, -500), 300);
+#endif // AUI_FAST_COMP
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 	}
 
@@ -9550,14 +11101,47 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 		if (eAlignment == ALIGNMENT_LIBERATOR)
 		{
 			iScore += 200;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			if (GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(eChoicePlayer) == (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS"))
+			{
+				iScore += 100 * (1 + GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(eChoicePlayer)) / (1 + GUESS_CONFIDENCE_POSITIVE);
+			}
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_SELF)
 		{
 			iScore += 100;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			if (pLeague->IsUnitedNations())
+			{
+#ifdef AUI_GS_PRIORITY_RATIO
+				iScore += int(100 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
+				if (bSeekingDiploVictory)
+				{
+					iScore += 100;
+				}
+#endif // AUI_GS_PRIORITY_RATIO
+			}
+			iScore = iScore * (pLeague->CalculateStartingVotesForMember(eChoicePlayer) + iVotesGainedOnFail) / (vLeagueVoteCounts.GetWeight(0) + iVotesGainedOnFail);
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_LEADER)
 		{
 			iScore += 50;
+			iScore += -iScoreForWinner;
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+#ifdef AUI_GS_PRIORITY_RATIO
+			iScore += int(100 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
+			if (bSeekingDiploVictory)
+			{
+				iScore += 100;
+			}
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 		else if (eAlignment == ALIGNMENT_WAR)
 		{
@@ -9565,10 +11149,18 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 		}
 		else
 		{
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			iScore += -iScoreForWinner;
+#else
+#ifdef AUI_GS_PRIORITY_RATIO
+			iScore += -int(150 * GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio((AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_UNITED_NATIONS")) + 0.5);
+#else
 			if (bSeekingDiploVictory)
 			{
 				iScore += -150;
 			}
+#endif // AUI_GS_PRIORITY_RATIO
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 
 			switch (eAlignment)
 			{
@@ -9593,6 +11185,22 @@ int CvLeagueAI::ScoreVoteChoicePlayer(CvProposal* pProposal, int iChoice, bool b
 			default:
 				break;
 			}
+#ifdef AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
+			if (pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()) >= vLeagueVoteCounts.GetWeight(0))
+#ifdef AUI_FAST_COMP
+				iScore = FASTMIN(0, iScore);
+#else
+				iScore = MIN(0, iScore);
+#endif // AUI_FAST_COMP
+			iScore = int(iScore * (vLeagueVoteCounts.GetWeight(0) + iVotesGainedOnFail) / double(pLeague->CalculateStartingVotesForMember(eChoicePlayer) + iVotesGainedOnFail) *
+				pow(3.0, 1.0 - double(pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()) + pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID())) /
+				double(pLeague->CalculateStartingVotesForMember(eChoicePlayer) + pLeague->CalculateStartingVotesForMember(GetPlayer()->GetID()))) + 0.5);
+#ifdef AUI_FAST_COMP
+			iScore = FASTMIN(FASTMAX(iScore, -500), 300);
+#else
+			iScore = MIN(MAX(iScore, -500), 300);
+#endif // AUI_FAST_COMP
+#endif // AUI_VOTING_SCORE_VOTING_CHOICE_PLAYER_ADJUST_FOR_FPTP
 		}
 	}
 
@@ -9671,7 +11279,11 @@ void CvLeagueAI::AllocateProposals(CvLeague* pLeague)
 		}
 
 		RandomNumberDelegate fn = MakeDelegate(&GC.getGame(), &CvGame::getJonRandNum);
+#ifdef AUI_FAST_COMP
+		ProposalConsideration proposal = vConsiderations.ChooseFromTopChoices(FASTMIN(vConsiderations.size(), LeagueHelpers::AI_CHOOSE_PROPOSAL_FROM_TOP), &fn, "Choosing proposal from top choices");
+#else
 		ProposalConsideration proposal = vConsiderations.ChooseFromTopChoices(MIN(vConsiderations.size(), LeagueHelpers::AI_CHOOSE_PROPOSAL_FROM_TOP), &fn, "Choosing proposal from top choices");
+#endif // AUI_FAST_COMP
 		if (proposal.bEnact)
 		{
 			ResolutionTypes eResolution = vInactive[proposal.iIndex];

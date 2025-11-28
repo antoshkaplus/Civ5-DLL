@@ -174,6 +174,15 @@ public:
 	void SetHealthPercent(int curHitPoints, int maxHitPoints)
 	{
 		CvAssert(maxHitPoints != 0);
+#ifdef AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
+		if (curHitPoints == maxHitPoints)
+		{
+			m_iHealthPercent = 100;
+			return;
+		}
+		curHitPoints = maxHitPoints - 
+			(maxHitPoints - curHitPoints) * (GC.getWOUNDED_DAMAGE_MULTIPLIER() + GET_PLAYER(m_eOwner).GetWoundedUnitDamageMod()) / 100;
+#endif // AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
 		m_iHealthPercent = curHitPoints * 100 / maxHitPoints;
 	}
 	int GetHealthPercent() const
@@ -212,6 +221,16 @@ public:
 	{
 		return m_iMovesToTarget;
 	};
+#ifdef AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
+	void SetOwner(PlayerTypes eOwner)
+	{
+		m_eOwner = eOwner;
+	};
+	PlayerTypes GetOwner() const
+	{
+		return m_eOwner;
+	};
+#endif // AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
 
 	// Derived
 	int GetAttackPriority() const
@@ -226,6 +245,9 @@ private:
 	int m_iMovesToTarget;
 	int m_iExpectedTargetDamage;
 	int m_iExpectedSelfDamage;
+#ifdef AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
+	PlayerTypes m_eOwner;
+#endif // AUI_TACTICAL_FIX_TACTICAL_UNIT_HEALTH_STRENGTH_MOD
 };
 
 // Object stored in the list of current move cities (m_CurrentMoveCities)
@@ -880,8 +902,24 @@ private:
 	void ExecuteBarbarianMoves(bool bAggressive);
 	void ExecuteBarbarianCivilianEscortMove();
 	void ExecuteMoveToPlot(CvPlot* pTarget, bool bSaveMoves=false);
+#ifdef AUI_TACTICAL_PARATROOPERS_PARADROP
+	void ExecuteMoveToPlot(UnitHandle pUnit, CvPlot* pTarget, bool bSaveMoves = false, int iTurnsToTarget = MAX_INT);
+#else
 	void ExecuteMoveToPlot(UnitHandle pUnit, CvPlot* pTarget, bool bSaveMoves = false);
+#endif // AUI_TACTICAL_PARATROOPERS_PARADROP
+#ifdef AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_USES_SWAP
+#ifdef AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_ALLOW_ZERO_MOVE_PRIORITY
+	bool ExecuteMoveOfBlockingUnit(UnitHandle pUnit, UnitHandle pRequestingUnit, bool bPrioritizeZeroMove = false);
+#else
+	bool ExecuteMoveOfBlockingUnit(UnitHandle pUnit, UnitHandle pRequestingUnit);
+#endif // AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_ALLOW_ZERO_MOVE_PRIORITY
+#else
+#ifdef AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_ALLOW_ZERO_MOVE_PRIORITY
+	bool ExecuteMoveOfBlockingUnit(UnitHandle pUnit, bool bPrioritizeZeroMove = false);
+#else
 	bool ExecuteMoveOfBlockingUnit(UnitHandle pUnit);
+#endif // AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_ALLOW_ZERO_MOVE_PRIORITY
+#endif // AUI_TACTICAL_EXECUTE_MOVE_BLOCKING_UNIT_USES_SWAP
 	void ExecuteNavalBlockadeMove(CvPlot* pTarget);
 	void ExecuteMoveToTarget(CvPlot* pTarget);
 	void ExecuteAirInterceptMoves();
@@ -895,11 +933,18 @@ private:
 	void ExecutePriorityAttacksOnUnitTarget(CvTacticalTarget& kTarget);
 	void ExecuteWithdrawMoves();
 	void ExecuteEscortEmbarkedMoves();
+#ifdef AUI_TACTICAL_FREE_PILLAGE
+	void CheckAndExecuteFreePillageMoves(UnitHandle pUnit, int iMovesNeededStill = 0);
+#endif // AUI_TACTICAL_FREE_PILLAGE
 
 	// Internal low-level utility routines
 	void TurnOffMove(TacticalAIMoveTypes eType);
 	bool FindUnitsForThisMove(TacticalAIMoveTypes eMove, CvPlot* pTargetPlot, int iNumTurnsAway=0, bool bRangedOnly=false);
+#ifdef AUI_ASTAR_PARADROP
+	bool FindUnitsWithinStrikingDistance(CvPlot *pTargetPlot, int iNumTurnsAway, int iPreferredDamageLevel, bool bNoRangedUnits=false, bool bNavalOnly=false, bool bMustMoveThrough=false, bool bIncludeBlockedUnits=false, bool bWillPillage=false, bool bTargetUndefended=false, bool bIgnoreParadrop=false);
+#else
 	bool FindUnitsWithinStrikingDistance(CvPlot *pTargetPlot, int iNumTurnsAway, int iPreferredDamageLevel, bool bNoRangedUnits=false, bool bNavalOnly=false, bool bMustMoveThrough=false, bool bIncludeBlockedUnits=false, bool bWillPillage=false, bool bTargetUndefended=false);
+#endif // AUI_ASTAR_PARADROP
 	bool FindParatroopersWithinStrikingDistance(CvPlot *pTargetPlot);
 	bool FindCitiesWithinStrikingDistance(CvPlot* pTargetPlot);
 	bool FindClosestUnit(CvPlot* pTargetPlot, int iNumTurnsAway, bool bMustHaveHalfHP, bool bMustBeRangedUnit=false, int iRangeRequired=2, bool bNeedsIgnoreLOS=false, bool bMustBeMeleeUnit=false, bool bIgnoreUnits=false, CvPlot* pRangedAttackTarget=NULL);
@@ -910,8 +955,16 @@ private:
 	bool IsExpectedToDamageWithRangedAttack(UnitHandle pAttacker, CvPlot* pTarget);
 	bool MoveToEmptySpaceNearTarget(UnitHandle pUnit, CvPlot* pTargetPlot, bool bLand=true);
 	bool MoveToEmptySpaceTwoFromTarget(UnitHandle pUnit, CvPlot* pTargetPlot, bool bLand=true);
+#ifdef AUI_TACTICAL_FIX_MOVE_TO_USING_SAFE_EMBARK_SINGLE_PATHFINDER_CALL
+	bool MoveToUsingSafeEmbark(UnitHandle pUnit, CvPlot* pTargetPlot, bool &bMoveWasSafe, int iPathTurns = MAX_INT, bool bPathGenerated = false);
+#else
 	bool MoveToUsingSafeEmbark(UnitHandle pUnit, CvPlot* pTargetPlot, bool &bMoveWasSafe);
+#endif // AUI_TACTICAL_FIX_MOVE_TO_USING_SAFE_EMBARK_SINGLE_PATHFINDER_CALL
+#ifdef AUI_TACTICAL_FIX_FIND_BEST_BARBARIAN_LAND_MOVE_NO_ADJACENT_IF_NOT_COMBAT
+	CvPlot* FindBestBarbarianLandMove(UnitHandle pUnit, bool &bIsCombatMove);
+#else
 	CvPlot* FindBestBarbarianLandMove(UnitHandle pUnit);
+#endif // AUI_TACTICAL_FIX_FIND_BEST_BARBARIAN_LAND_MOVE_NO_ADJACENT_IF_NOT_COMBAT
 	CvPlot* FindPassiveBarbarianLandMove(UnitHandle pUnit);
 	CvPlot* FindBestBarbarianSeaMove(UnitHandle pUnit);
 	CvPlot* FindBarbarianExploreTarget(UnitHandle pUnit);
@@ -940,6 +993,23 @@ private:
 	int ScoreCloseOnPlots(CvPlot* pTarget, bool bLandOnly);
 	void ScoreHedgehogPlots(CvPlot* pTarget);
 	int ScoreGreatGeneralPlot(UnitHandle pGeneral, CvPlot* pTarget, CvArmyAI* pArmyAI);
+
+#ifdef AUI_TACTICAL_HELPERS_AIR_SWEEP
+	// AMS functions and helper vector (for air sweeps)
+	std::vector<CvTacticalUnit> m_CurrentAirUnits;
+	bool FindAirUnitsToAirSweep(CvPlot* pTarget);
+	CvUnit* GetProbableInterceptor(CvPlot* pTarget) const;
+#endif // AUI_TACTICAL_HELPERS_AIR_SWEEP
+#ifdef AUI_TACTICAL_HELPERS_POSITIONING_AND_ORDER
+	CvPlot* GetBestRepositionPlot(UnitHandle unitH, CvPlot* plotTarget, int iWithinTurns = 0);
+	void SortCurrentMoveUnits(bool bSortBySelfDamage = false);
+#endif // AUI_TACTICAL_TWEAKED_EXECUTE_ATTACK
+#ifdef AUI_TACTICAL_EXECUTE_SWAP_TO_PLOT
+	bool ExecuteSwapToPlot(UnitHandle pUnit, UnitHandle pTargetUnit, bool bSaveMoves);
+#endif // AUI_TACTICAL_EXECUTE_SWAP_TO_PLOT
+#ifdef AUI_TACTICAL_PARATROOPERS_PARADROP
+	bool CheckAndExecuteParadrop(UnitHandle pUnit, CvPlot* pTarget, int iPathfindingTurns = MAX_INT);
+#endif // AUI_TACTICAL_PARATROOPERS_PARADROP
 
 	// Logging functions
 	CvString GetLogFileName(CvString& playerName) const;

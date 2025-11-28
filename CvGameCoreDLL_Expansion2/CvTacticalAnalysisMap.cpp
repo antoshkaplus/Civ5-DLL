@@ -227,7 +227,11 @@ void CvTacticalAnalysisMap::RefreshDataForNextPlayer(CvPlayer* pPlayer)
 			m_iTacticalRange = ((GC.getAI_TACTICAL_RECRUIT_RANGE() + GC.getGame().getCurrentEra()) * 2) / 3;  // Have this increase as game goes on
 			m_iUnitStrengthMultiplier = GC.getAI_TACTICAL_MAP_UNIT_STRENGTH_MULTIPLIER() * m_iTacticalRange;
 
+#ifdef AUI_PERF_LOGGING_FORMATTING_TWEAKS
+			AI_PERF_FORMAT("AI-perf.csv", ("Tactical Analysis Map, Turn %03d, %s", GC.getGame().getGameTurn(), m_pPlayer->getCivilizationShortDescription()));
+#else
 			AI_PERF_FORMAT("AI-perf.csv", ("Tactical Analysis Map, Turn %d, %s", GC.getGame().getGameTurn(), m_pPlayer->getCivilizationShortDescription()) );
+#endif // AUI_PERF_LOGGING_FORMATTING_TWEAKS
 
 			m_bIsBuilt = false;
 
@@ -336,11 +340,41 @@ void CvTacticalAnalysisMap::MarkCellsNearEnemy()
 							}
 
 							// TEMPORARY OPTIMIZATION: Assumes can't use roads or RR
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_MARKING_ADJUST_RANGED
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+#ifdef AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+							else if (GetAdjustedDistanceWithRoadFilter(pUnit, iDistance) <= pUnit->GetRangePlusMoveToshot())
+#else
+							else if (iDistance <= pUnit->GetRangePlusMoveToshot())
+#endif // AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+#else
+#ifdef AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+							else if (GetAdjustedDistanceWithRoadFilter(pUnit, iDistance) <= pUnit->baseMoves() + pUnit->GetRange())
+#else
+							else if (iDistance <= pUnit->baseMoves() + pUnit->GetRange())
+#endif // AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+#endif // AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+#else
+#ifdef AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+							else if (GetAdjustedDistanceWithRoadFilter(pUnit, iDistance) <= pUnit->baseMoves())
+#else
 							else if(iDistance <= pUnit->baseMoves())
+#endif // AUI_ASTAR_TWEAKED_OPTIMIZED_BUT_CAN_STILL_USE_ROADS
+#endif // AUI_TACTICAL_ANALYSIS_MAP_MARKING_ADJUST_RANGED
 							{
 								int iTurnsToReach;
 								iTurnsToReach = TurnsToReachTarget(pUnit, pPlot, true /*bReusePaths*/, true /*bIgnoreUnits*/);	// Its ok to reuse paths because when ignoring units, we don't use the tactical analysis map (which we are building)
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_MARKING_ADJUST_RANGED
+#ifdef AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+								// Pathfinder gets called twice for ranged units unfortunately: once for moving, second time for move and shoot calculation
+								if (iTurnsToReach <= 1 || (iTurnsToReach < 4 && pUnit->isRanged() && pUnit->canMoveAndRangedStrike(pPlot->getX(), pPlot->getY())))
+#else
+								// rough adjustment to account for ranged units
+								if (iTurnsToReach <= 1 || (pUnit->isRanged() && iTurnsToReach <= 2))
+#endif // AUI_UNIT_CAN_MOVE_AND_RANGED_STRIKE
+#else
 								if(iTurnsToReach <= 1)
+#endif // AUI_TACTICAL_ANALYSIS_MAP_MARKING_ADJUST_RANGED
 								{
 									m_pPlots[iI].SetSubjectToAttack(true);
 								}
@@ -353,6 +387,47 @@ void CvTacticalAnalysisMap::MarkCellsNearEnemy()
 						}
 					}
 
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_MARKING_INCLUDE_CITIES
+					// Check adjacent plots for enemy citadels and nearby plots for enemy cities
+					if(!m_pPlots[iI].IsSubjectToAttack())
+					{
+						CvPlot* pAdjacentPlot;
+						int iCityRange = GC.getCITY_ATTACK_RANGE();
+						int iMaxDX, iDX;
+						for (int iDY = -iCityRange; iDY <= iCityRange; iDY++)
+						{
+#ifdef AUI_FAST_COMP
+							iMaxDX = iCityRange - FASTMAX(0, iDY);
+							for (iDX = -iCityRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+							iMaxDX = iCityRange - MAX(0, iDY);
+							for (iDX = -iCityRange - MIN(0, iDY); iDX <= iMaxDX; iX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+							{
+								pAdjacentPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+								if (pAdjacentPlot != NULL && pAdjacentPlot->getOwner() != NO_PLAYER)
+								{
+									if (atWar(m_pPlayer->getTeam(), GET_PLAYER(pAdjacentPlot->getOwner()).getTeam()))
+									{
+										if (pAdjacentPlot->isCity())
+										{
+											m_pPlots[iI].SetSubjectToAttack(true);
+										}
+										// Check adjacent plots for enemy citadels
+										if (hexDistance(iDX, iDY) <= 1)
+										{
+											ImprovementTypes eImprovement = pAdjacentPlot->getImprovementType();
+											if (eImprovement != NO_IMPROVEMENT && GC.getImprovementInfo(eImprovement)->GetNearbyEnemyDamage() > 0)
+											{
+												m_pPlots[iI].SetSubjectToAttack(true);
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+#else
 					// Check adjacent plots for enemy citadels
 					if(!m_pPlots[iI].IsSubjectToAttack())
 					{
@@ -374,6 +449,7 @@ void CvTacticalAnalysisMap::MarkCellsNearEnemy()
 							}
 						}
 					}
+#endif // AUI_TACTICAL_ANALYSIS_MAP_MARKING_INCLUDE_CITIES
 				}
 			}
 		}
@@ -399,17 +475,38 @@ void CvTacticalAnalysisMap::SetTargetBombardCells(CvPlot* pTarget, int iRange, b
 	int iDX, iDY;
 	CvPlot* pLoopPlot;
 	int iPlotIndex;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+	for (iDY = -iRange; iDY <= iRange; iDY++)
+	{
+#ifdef AUI_FAST_COMP
+		iMaxDX = iRange - FASTMAX(0, iDY);
+		for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+		iMaxDX = iRange - MAX(0, iDY);
+		for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+#else
 	int iPlotDistance;
 
 	for(iDX = -(iRange); iDX <= iRange; iDX++)
 	{
 		for(iDY = -(iRange); iDY <= iRange; iDY++)
+#endif
 		{
 			pLoopPlot = plotXY(pTarget->getX(), pTarget->getY(), iDX, iDY);
 			if(pLoopPlot != NULL)
 			{
+#ifdef AUI_HEXSPACE_DX_LOOPS
+				if (pLoopPlot->getX() != pTarget->getX() || pLoopPlot->getY() != pTarget->getY())
+#else
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+				iPlotDistance = hexDistance(iDX, iDY);
+#else
 				iPlotDistance = plotDistance(pLoopPlot->getX(), pLoopPlot->getY(), pTarget->getX(), pTarget->getY());
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 				if(iPlotDistance > 0 && iPlotDistance <= iRange)
+#endif // AUI_HEXSPACE_DX_LOOPS
 				{
 					iPlotIndex = GC.getMap().plotNum(pLoopPlot->getX(), pLoopPlot->getY());
 					if(m_pPlots[iPlotIndex].IsRevealed() && !m_pPlots[iPlotIndex].IsImpassableTerrain() && !m_pPlots[iPlotIndex].IsImpassableTerritory())
@@ -750,6 +847,10 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 	// Loop through the dominance zones
 	CvTacticalDominanceZone* pZone;
 	CvCity* pClosestCity = NULL;
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+	CvCity* pAlliedCity = NULL;
+	CvCity* pEnemyCity = NULL;
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 	int iDistance;
 	int iMultiplier;
 	int iLoop;
@@ -768,17 +869,28 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 			if(pClosestCity)
 			{
 				// Start with strength of the city itself
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_CITY_GIMPING
+				int iCityHitPoints = pClosestCity->GetMaxHitPoints() - pClosestCity->getDamage() * GC.getWOUNDED_DAMAGE_MULTIPLIER() / 100;
+				int iStrength = m_iTacticalRange * pClosestCity->getStrengthValue() * iCityHitPoints / pClosestCity->GetMaxHitPoints();
+#else
 				int iCityHitPoints = pClosestCity->GetMaxHitPoints() - pClosestCity->getDamage();
 				int iStrength = m_iTacticalRange * pClosestCity->getStrengthValue() * iCityHitPoints / GC.getMAX_CITY_HIT_POINTS();
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_CITY_GIMPING
 				if(pZone->GetTerritoryType() == TACTICAL_TERRITORY_FRIENDLY)
 				{
 					pZone->AddFriendlyStrength(iStrength);
 					pZone->AddFriendlyRangedStrength(pClosestCity->getStrengthValue());
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+					pAlliedCity = pClosestCity;
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 				}
 				else
 				{
 					pZone->AddEnemyStrength(iStrength);
 					pZone->AddEnemyRangedStrength(pClosestCity->getStrengthValue());
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+					pEnemyCity = pClosestCity;
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 				}
 
 				// Loop through all of OUR units first
@@ -790,19 +902,51 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 						        (pLoopUnit->getDomainType() == DOMAIN_LAND && !pZone->IsWater()) ||
 						        (pLoopUnit->getDomainType() == DOMAIN_SEA && pZone->IsWater()))
 						{
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_USE_PATHFINDER
+							iDistance = MAX_INT;
+							if (pLoopUnit->isRanged() && pLoopUnit->canEverRangeStrikeAt(pClosestCity->getX(), pClosestCity->getY()))
+								iDistance = 0;
+							else if (pLoopUnit->isRanged() && pLoopUnit->canMoveAndRangedStrike(pClosestCity->getX(), pClosestCity->getY()))
+								iDistance = 1;
+							else
+							{
+								iDistance = TurnsToReachTarget(pLoopUnit, pClosestCity->plot(), true, true, true) + pLoopUnit->getMustSetUpToRangedAttackCount();
+								if (pLoopUnit->GetRange() > 1)
+									iDistance -= 1;
+							}
+#else
 							iDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), pClosestCity->getX(), pClosestCity->getY());
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_USE_PATHFINDER
 							if (iDistance <= m_iTacticalRange)
 							{
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_DISTANCE_DROPOFF
+#ifdef AUI_FAST_COMP
+								iMultiplier = m_iTacticalRange + FASTMIN(4 - iDistance, 0);  // 4 because action may still be spread out over the zone
+#else
+								iMultiplier = m_iTacticalRange + MIN(4 - iDistance, 0);  // 4 because action may still be spread out over the zone
+#endif // AUI_FAST_COMP
+#else
 								iMultiplier = (m_iTacticalRange + 4 - iDistance);  // "4" so unit strength isn't totally dominated by proximity to city
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_DISTANCE_DROPOFF
 								if(iMultiplier > 0)
 								{
 									int iUnitStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+									if (pEnemyCity)
+										iUnitStrength = pLoopUnit->GetMaxAttackStrength(NULL, pEnemyCity->plot(), NULL);
+									if (pAlliedCity)
+										iUnitStrength = pLoopUnit->GetMaxDefenseStrength(pAlliedCity->plot(), NULL);
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 									if(iUnitStrength == 0 && pLoopUnit->isEmbarked() && !pZone->IsWater())
 									{
 										iUnitStrength = pLoopUnit->GetBaseCombatStrength(true);
 									}
 									pZone->AddFriendlyStrength(iUnitStrength * iMultiplier * m_iUnitStrengthMultiplier);
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+									pZone->AddFriendlyRangedStrength(pLoopUnit->GetMaxRangedCombatStrength(NULL, /*pCity*/ pEnemyCity, true, true));
+#else
 									pZone->AddFriendlyRangedStrength(pLoopUnit->GetMaxRangedCombatStrength(NULL, /*pCity*/ NULL, true, true));
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 									if(pLoopUnit->GetRange() > GetBestFriendlyRange())
 									{
 										SetBestFriendlyRange(pLoopUnit->GetRange());
@@ -841,10 +985,32 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 									if(pPlot)
 									{
 										bool bVisible = true;
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_USE_PATHFINDER
+										iDistance = MAX_INT;
+										if (pLoopUnit->isRanged() && pLoopUnit->canEverRangeStrikeAt(pClosestCity->getX(), pClosestCity->getY()))
+											iDistance = 0;
+										else if (pLoopUnit->isRanged() && pLoopUnit->canMoveAndRangedStrike(pClosestCity->getX(), pClosestCity->getY()))
+											iDistance = 1;
+										else
+										{
+											iDistance = TurnsToReachTarget(pLoopUnit, pClosestCity->plot(), true, true, true) + pLoopUnit->getMustSetUpToRangedAttackCount();
+											if (pLoopUnit->GetRange() > 1)
+												iDistance -= 1;
+										}
+#else
 										iDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), pClosestCity->getX(), pClosestCity->getY());
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_USE_PATHFINDER
 										if (iDistance <= m_iTacticalRange)
 										{
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_DISTANCE_DROPOFF
+#ifdef AUI_FAST_COMP
+											iMultiplier = m_iTacticalRange + FASTMIN(4 - iDistance, 0);  // 4 because action may still be spread out over the zone
+#else
+											iMultiplier = m_iTacticalRange + MIN(4 - iDistance, 0);  // 4 because action may still be spread out over the zone
+#endif // AUI_FAST_COMP
+#else
 											iMultiplier = (m_iTacticalRange + 4 - iDistance);  // "4" so unit strength isn't totally dominated by proximity to city
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_LIMITED_DISTANCE_DROPOFF
 											if(!pPlot->isVisible(eTeam) && !pPlot->isAdjacentVisible(eTeam, false))
 											{
 												bVisible = false;
@@ -852,6 +1018,12 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 											if(iMultiplier > 0)
 											{
 												int iUnitStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+												if (pAlliedCity)
+													iUnitStrength = pLoopUnit->GetMaxAttackStrength(NULL, pAlliedCity->plot(), NULL);
+												if (pEnemyCity)
+													iUnitStrength = pLoopUnit->GetMaxDefenseStrength(pEnemyCity->plot(), NULL);
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 												if(iUnitStrength == 0 && pLoopUnit->isEmbarked() && !pZone->IsWater())
 												{
 													iUnitStrength = pLoopUnit->GetBaseCombatStrength(true);
@@ -864,7 +1036,11 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 
 												pZone->AddEnemyStrength(iUnitStrength * iMultiplier * m_iUnitStrengthMultiplier);
 
+#ifdef AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
+												int iRangedStrength = pLoopUnit->GetMaxRangedCombatStrength(NULL, /*pCity*/ pAlliedCity, true, true);
+#else
 												int iRangedStrength = pLoopUnit->GetMaxRangedCombatStrength(NULL, /*pCity*/ NULL, true, true);
+#endif // AUI_TACTICAL_ANALYSIS_MAP_CALCULATE_MILITARY_STRENGTHS_CONSIDER_CITY_ATTACK_BONUS
 												if(!bVisible)
 												{
 													iRangedStrength /= 2;

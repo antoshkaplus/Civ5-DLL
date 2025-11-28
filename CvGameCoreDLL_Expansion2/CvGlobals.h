@@ -4562,6 +4562,10 @@ public:
 	{
 		return m_iWARMONGER_THREAT_SEVERE_PERCENT_THRESHOLD;
 	}
+	inline int getWARMONGER_ON_CITY_STATE_MULTIPLIER()
+	{
+		return m_iWARMONGER_ON_CITY_STATE_MULTIPLIER;
+	}
 	inline int getLAND_DISPUTE_FIERCE_THRESHOLD()
 	{
 		return m_iLAND_DISPUTE_FIERCE_THRESHOLD;
@@ -7587,9 +7591,15 @@ protected:
 
 	int getDefineINT(const char* szName, bool bReportErrors = true);
 	float getDefineFLOAT(const char* szName, bool bReportErrors = true);
+#ifdef AUI_CACHE_DOUBLE
+	double getDefineDOUBLE(const char* szName, bool bReportErrors = true);
+#endif // AUI_CACHE_DOUBLE
 
 	bool getDefineValue(const char* szName, int& iValue, bool bReportErrors = true);
 	bool getDefineValue(const char* szName, float& fValue, bool bReportErrors = true);
+#ifdef AUI_CACHE_DOUBLE
+	bool getDefineValue(const char* szName, double& dValue, bool bReportErrors = true);
+#endif // AUI_CACHE_DOUBLE
 	bool getDefineValue(const char* szName, CvString& szValue, bool bReportErrors = true);
 
 	// -- ints --
@@ -8583,6 +8593,7 @@ protected:
 	int m_iWARMONGER_THREAT_PERSONALITY_MOD;
 	int m_iWARMONGER_THREAT_CRITICAL_PERCENT_THRESHOLD;
 	int m_iWARMONGER_THREAT_SEVERE_PERCENT_THRESHOLD;
+	int m_iWARMONGER_ON_CITY_STATE_MULTIPLIER;
 	int m_iLAND_DISPUTE_FIERCE_THRESHOLD;
 	int m_iLAND_DISPUTE_STRONG_THRESHOLD;
 	int m_iLAND_DISPUTE_WEAK_THRESHOLD;

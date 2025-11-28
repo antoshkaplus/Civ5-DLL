@@ -520,13 +520,13 @@ bool CvGame::InitMap(CvGameInitialItemsOverrides& kGameInitialItemsOverrides)
 			if (eTeam != NO_TEAM)
 			{
 				const int iNumInvisibleInfos = NUM_INVISIBLE_TYPES;
-				for(iI = 0; iI < GC.getMap().numPlots(); iI++)
+				for (iI = 0; iI < GC.getMap().numPlots(); iI++)
 				{
 					CvPlot* pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
 
 					pLoopPlot->changeVisibilityCount(eTeam, pLoopPlot->getVisibilityCount(eTeam) + 1, NO_INVISIBLE, true, false);
 
-					for(int iJ = 0; iJ < iNumInvisibleInfos; iJ++)
+					for (int iJ = 0; iJ < iNumInvisibleInfos; iJ++)
 					{
 						pLoopPlot->changeInvisibleVisibilityCount(eTeam, ((InvisibleTypes)iJ), pLoopPlot->getInvisibleVisibilityCount(eTeam, ((InvisibleTypes)iJ)) + 1);
 					}
@@ -1601,7 +1601,7 @@ void CvGame::CheckPlayerTurnDeactivate()
 										for(int iJ = (kPlayer.GetID() + 1); iJ < MAX_PLAYERS; iJ++)
 										{
 											CvPlayer& kNextPlayer = GET_PLAYER((PlayerTypes)iJ);
-											if(kNextPlayer.isAlive() && !kPlayer.isSimultaneousTurns())
+											if(kNextPlayer.isAlive() && !kNextPlayer.isSimultaneousTurns())
 											{//the player is alive and also running sequential turns.  they're up!
 												if(isPbem() && kNextPlayer.isHuman())
 												{
@@ -4354,6 +4354,38 @@ int CvGame::getNumSequentialHumans(PlayerTypes ignorePlayer)
 	return seqHumans;
 }
 
+#ifdef AUI_MINOR_CIV_RATIO
+//	--------------------------------------------------------------------------------
+double CvGame::getCurrentMinorCivRatio()
+{// returns the ratio of City States to Players.
+	int iPlayerCount = 0;
+	int iMinorCivCount = 0;
+	for (int iPlayerLoop = 0; iPlayerLoop < MAX_CIV_PLAYERS; iPlayerLoop++)
+	{
+		CvPlayer &kPlayer = GET_PLAYER((PlayerTypes)iPlayerLoop);
+		if (kPlayer.isAlive() && !kPlayer.isBarbarian())
+		{
+			if (kPlayer.isMinorCiv())
+			{
+				iMinorCivCount++;
+			}
+			else
+			{
+				iPlayerCount++;
+			}
+		}
+	}
+	iPlayerCount = MAX(iPlayerCount, 1);
+	return ((double)iMinorCivCount / (double)iPlayerCount);
+}
+
+//	--------------------------------------------------------------------------------
+double CvGame::getCurrentMinorCivDeviation()
+{// returns how much the ratio of City States to Players differs from the default.
+	return (getCurrentMinorCivRatio() / 2.0);
+}
+#endif // AUI_MINOR_CIV_RATIO
+
 //	------------------------------------------------------------------------------------------------
 int CvGame::getGameTurn()
 {
@@ -5024,6 +5056,19 @@ bool CvGame::circumnavigationAvailable() const
 /// Message from UI to gameplay about something that should happen with regards to diplomacy
 void CvGame::DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2)
 {
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem)
+	{
+		CvLuaArgsHandle args;
+		args->Push(eEvent);
+		args->Push(eAIPlayer);
+		args->Push(iArg1);
+		args->Push(iArg2);
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "UiDiploEvent", args.get(), bResult);
+	}
+	
 	gDLL->sendFromUIDiploEvent(eAIPlayer, eEvent, iArg1, iArg2);
 }
 
@@ -5809,7 +5854,7 @@ void CvGame::setWinner(TeamTypes eNewWinner, VictoryTypes eNewVictory)
 				if(!GC.getGame().isGameMultiPlayer() && kWinningTeamLeader.isHuman() && kWinningTeamLeader.isLocalPlayer())
 				{
 					const bool bUsingDLC1Scenario = gDLL->IsModActivated(CIV5_DLC_01_SCENARIO_MODID);
-					const bool bUsingDLC2Scenario = gDLL->IsModActivated(CIV5_DLC_02_SCENARIO_MODID);
+					const bool bUsingDLC2Scenario = gDLL->IsModActivated(CIV5_DLC_02_SCENARIO_MODID) || gDLL->IsModActivated(CIV5_COMPLETE_SCENARIO1_MODID);
 					const bool bUsingDLC3Scenario = gDLL->IsModActivated(CIV5_DLC_03_SCENARIO_MODID);
 					const bool bUsingDLC4Scenario = gDLL->IsModActivated(CIV5_DLC_04_SCENARIO_MODID);
 					const bool bUsingDLC5Scenario = gDLL->IsModActivated(CIV5_DLC_05_SCENARIO_MODID);
@@ -8078,7 +8123,7 @@ void CvGame::updateMoves()
 
 
 	int currentTurn = getGameTurn();
-	bool activatePlayers = m_lastTurnAICivsProcessed != currentTurn;
+	bool activatePlayers = playersToProcess.empty() && m_lastTurnAICivsProcessed != currentTurn;
 	// If no AI with an active turn, check humans.
 	if(playersToProcess.empty())
 	{
@@ -8993,6 +9038,16 @@ int CvGame::getJonRandNum(int iNum, const char* pszLog)
 {
 	return m_jonRand.get(iNum, pszLog);
 }
+
+#ifdef AUI_BINOM_RNG
+//	--------------------------------------------------------------------------------
+/// Get a synchronous random number in the range of 0...iNum-1 with binomial distribution
+/// Allows for logging.
+int CvGame::getJonRandNumBinom(int iNum, const char* pszLog)
+{
+	return m_jonRand.getBinom(iNum, pszLog);
+}
+#endif // AUI_BINOM_RNG
 
 //	--------------------------------------------------------------------------------
 /// Get a synchronous random number in the range of 0...iNum-1
@@ -11097,6 +11152,39 @@ int CalculateDigSiteWeight(int iIndex, FFastVector<CvArchaeologyData, true, c_eC
 			int iDivisor = 1;
 			// lower the value if there is at least one nearby site (say, 3 tiles distance)
 			int iRange = 3;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+			int iMaxDX, iDX;
+			CvPlot* pLoopPlot;
+			for (int iDY = -iRange; iDY <= iRange; iDY++)
+			{
+#ifdef AUI_FAST_COMP
+				iMaxDX = iRange - FASTMAX(0, iDY);
+				for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+				iMaxDX = iRange - MAX(0, iDY);
+				for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+				{
+					// No need for range check because loops are set up properly
+					pLoopPlot = plotXY(iPlotX, iPlotY, iDX, iDY);
+					// Condensing 3 loops into 1
+					if (pLoopPlot)
+					{
+						if (chosenDigSites[pLoopPlot->GetPlotIndex()].m_eArtifactType != NO_GREAT_WORK_ARTIFACT_CLASS)
+						{
+							if (hexDistance(iDX, iDY) == 1)
+							{
+								iDivisor += 3;
+							}
+							else if (hexDistance(iDX, iDY) == 2)
+							{
+								iDivisor += 2;
+							}
+							else
+							{
+								iDivisor++;
+							}
+#else
 			for (int iDX = -iRange; iDX <= iRange; iDX++)
 			{
 				for (int iDY = -iRange; iDY <= iRange; iDY++)
@@ -11137,6 +11225,7 @@ int CalculateDigSiteWeight(int iIndex, FFastVector<CvArchaeologyData, true, c_eC
 						if (chosenDigSites[pLoopPlot->GetPlotIndex()].m_eArtifactType != NO_GREAT_WORK_ARTIFACT_CLASS)
 						{
 							iDivisor++;
+#endif // AUI_HEXSPACE_DX_LOOPS
 						}
 					}
 				}
@@ -11503,11 +11592,28 @@ void CvGame::SpawnArchaeologySitesHistorically()
 		const int iRange = 3;
 		int iPlotX = iBestSite % iGridWidth;
 		int iPlotY = iBestSite / iGridWidth;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iDX;
+		CvPlot* pLoopPlot;
+		for (int iDY = -iRange; iDY <= iRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iDY);
+			for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iDY);
+			for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				// No need for range check because loops are set up properly
+				pLoopPlot = plotXY(iPlotX, iPlotY, iDX, iDY);
+#else
 		for (int iDX = -iRange; iDX <= iRange; iDX++)
 		{
 			for (int iDY = -iRange; iDY <= iRange; iDY++)
 			{
 				CvPlot* pLoopPlot = plotXYWithRangeCheck(iPlotX, iPlotY, iDX, iDY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 				if (pLoopPlot)
 				{
 					int iIndex = pLoopPlot->GetPlotIndex();

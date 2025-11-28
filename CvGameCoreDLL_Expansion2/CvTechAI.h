@@ -44,12 +44,17 @@ public:
 	void AddFlavorWeights(FlavorTypes eFlavor, int iWeight, int iPropagationPercent);
 
 	// Choose a player's next tech to research
-	TechTypes ChooseNextTech(bool bFreeTech = false);
-	TechTypes RecommendNextTech(TechTypes eIgnoreTech = NO_TECH);
+	TechTypes ChooseNextTech(CvPlayer *pPlayer, bool bFreeTech = false);
+	TechTypes RecommendNextTech(CvPlayer *pPlayer, TechTypes eIgnoreTech = NO_TECH);
 
 	int GetWeight(TechTypes eTech);
 
 	float GetTechRatio();
+
+#ifdef AUI_GS_SCIENCE_FLAVOR_BOOST
+	bool HaveAllUNTechs();
+	bool HaveAllInternetTechs();
+#endif // AUI_GS_SCIENCE_FLAVOR_BOOST
 
 private:
 	// Internal methods
@@ -57,7 +62,11 @@ private:
 	void PropagateWeights(int iTech, int iWeight, int iPropagationPercent, int iPropagationLevel);
 
 	// Recompute weights taking into account tech cost
-	void ReweightByCost();
+#ifdef AUI_TECHAI_CHOOSE_NEXT_TECH_FREE_TECH_WANTS_EXPENSIVE
+	void ReweightByCost(CvPlayer *pPlayer, bool bWantsExpensive = false);
+#else
+	void ReweightByCost(CvPlayer *pPlayer);
+#endif // AUI_TECHAI_CHOOSE_NEXT_TECH_FREE_TECH_WANTS_EXPENSIVE
 
 	// Logging functions
 	void LogPossibleResearch();

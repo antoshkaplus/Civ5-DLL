@@ -1903,13 +1903,49 @@ int CvDiplomacyAI::GetRandomPersonalityWeight(int iOriginalValue) const
 	int iMax = /*20*/ GC.getPERSONALITY_FLAVOR_MAX_VALUE();
 	int iPlusMinus = /*2*/ GC.getFLAVOR_RANDOMIZATION_RANGE();
 
+#ifdef AUI_DIPLOMACY_GET_RANDOM_PERSONALITY_WEIGHT_USES_BINOM_RNG
+	int iAdjust = GC.getGame().getJonRandNumBinom(iPlusMinus * 2 + 1, "Diplomacy AI Random Weight");
+#else
 	int iAdjust = GC.getGame().getJonRandNum((iPlusMinus * 2 + 1), "Diplomacy AI Random Weight");
+#endif // AUI_DIPLOMACY_GET_RANDOM_PERSONALITY_WEIGHT_USES_BINOM_RNG
 	int iRtnValue = iOriginalValue + iAdjust - iPlusMinus;
 
+#ifdef AUI_DIPLOMACY_GET_RANDOM_PERSONALITY_WEIGHT_USE_REROLLS
+	int iRerolls = 0;
+	if(iRtnValue < iMin)
+	{
+		iRerolls = iMin - iRtnValue;
+		iRtnValue = iMin;
+	}
+	else if(iRtnValue > iMax)
+	{
+		iRerolls = iRtnValue - iMax;
+		iRtnValue = iMax;
+	}
+
+	while (iRerolls != 0)
+	{
+		iAdjust = GC.getGame().getJonRandNumBinom(2 * iRerolls + 1, "Adjusting Personality Flavor") - iRerolls;
+		iRtnValue += iAdjust;
+
+		iRerolls = 0;
+		if (iRtnValue < iMin)
+		{
+			iRerolls = iMin - iRtnValue;
+			iRtnValue = iMin;
+		}
+		else if (iRtnValue > iMax)
+		{
+			iRerolls = iRtnValue - iMax;
+			iRtnValue = iMax;
+		}
+	}
+#else
 	if(iRtnValue < iMin)
 		iRtnValue = iMin;
 	else if(iRtnValue > iMax)
 		iRtnValue = iMax;
+#endif // AUI_DIPLOMACY_GET_RANDOM_PERSONALITY_WEIGHT_USE_REROLLS
 
 	return iRtnValue;
 }
@@ -1981,6 +2017,11 @@ void CvDiplomacyAI::DoTurn(PlayerTypes eTargetPlayer)
 		DoUpdatePlanningExchanges();
 		DoContactMinorCivs();
 		DoContactMajorCivs();
+		GC.getGame().GetGameDeals()->DoCancelAllProposedDealsWithPlayer(GetPlayer()->GetID());	//Proposed deals with AI players are purely transitional.
+																																															//If there are any remaining now, this is because this civ
+																																															//was previously controlled by a human player who had a proposed
+																																															//human-to-human deal.  AI can't process human-to-human deals
+																																															//so cancel them now to prevent zombie deals.
 	}
 
 	// Update Counters
@@ -3868,31 +3909,47 @@ MinorCivApproachTypes CvDiplomacyAI::GetBestApproachTowardsMinorCiv(PlayerTypes 
 	// See if this minor is on same continent as a major power we want to attack
 	if (bCheckIfGoodWarTarget)
 	{
-		int iPlayerLoop;
-		for(iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
+		CvCity *pkMinorCapital = GET_PLAYER(ePlayer).getCapitalCity();
+		if (pkMinorCapital)		// This should always be valid
 		{
-			PlayerTypes eLoopPlayer = (PlayerTypes) iPlayerLoop;
-			CvPlayer &kLoopPlayer = GET_PLAYER(eLoopPlayer);
+			int iMinorAreaID = pkMinorCapital->getArea();
 
-			// Make sure it is another valid player and not already at war with them
-			if (m_pPlayer->GetID() != eLoopPlayer)
+			if (m_pPlayer->getCapitalCity())		// This should always be valid too.
 			{
-				if(IsPlayerValid(eLoopPlayer))
+				int iMyAreaID = m_pPlayer->getCapitalCity()->getArea();
+				int iPlayerLoop;
+				CvTeam& kMyTeam = GET_TEAM(GetTeam());
+				for(iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
 				{
-					if (!GET_TEAM(GetTeam()).isAtWar(kLoopPlayer.getTeam()))
+					PlayerTypes eLoopPlayer = (PlayerTypes) iPlayerLoop;
+					CvPlayer &kLoopPlayer = GET_PLAYER(eLoopPlayer);
+
+					// Make sure it is another valid player and not already at war with them
+					if (m_pPlayer->GetID() != eLoopPlayer)
 					{
-						// Do we want to attack them?
-						if (GetMajorCivApproach(eLoopPlayer, false) == MAJOR_CIV_APPROACH_WAR)
+						if(IsPlayerValid(eLoopPlayer))
 						{
-							// All of us neighbors on same landmass?
-							if (kLoopPlayer.getCapitalCity()->getArea() == GET_PLAYER(ePlayer).getCapitalCity()->getArea() &&
-								m_pPlayer->getCapitalCity()->getArea() == kLoopPlayer.getCapitalCity()->getArea())
+							if (!kMyTeam.isAtWar(kLoopPlayer.getTeam()))
 							{
-								if (kLoopPlayer.GetProximityToPlayer(ePlayer) >= PLAYER_PROXIMITY_NEIGHBORS &&
-									m_pPlayer->GetProximityToPlayer(ePlayer) >= PLAYER_PROXIMITY_NEIGHBORS)
+								// Do we want to attack them?
+								if (GetMajorCivApproach(eLoopPlayer, false) == MAJOR_CIV_APPROACH_WAR)
 								{
-									bIsGoodWarTarget = true;
-									break;
+									CvCity* pkLoopPlayerCity = kLoopPlayer.getCapitalCity();
+									if (pkLoopPlayerCity)	// It's possible this is not valid
+									{
+										int iLoopPlayerAreaID = pkLoopPlayerCity->getArea();
+										// All of us neighbors on same landmass?
+										if (iLoopPlayerAreaID == iMinorAreaID &&
+											iMyAreaID == iLoopPlayerAreaID)
+										{
+											if (kLoopPlayer.GetProximityToPlayer(ePlayer) >= PLAYER_PROXIMITY_NEIGHBORS &&
+												m_pPlayer->GetProximityToPlayer(ePlayer) >= PLAYER_PROXIMITY_NEIGHBORS)
+											{
+												bIsGoodWarTarget = true;
+												break;
+											}
+										}
+									}
 								}
 							}
 						}
@@ -3901,7 +3958,6 @@ MinorCivApproachTypes CvDiplomacyAI::GetBestApproachTowardsMinorCiv(PlayerTypes 
 			}
 		}
 	}
-
 	if (bIsGoodWarTarget)
 	{
 		viApproachWeights[MINOR_CIV_APPROACH_CONQUEST] += /*10*/ GC.getMINOR_APPROACH_WAR_CONQUEST_GRAND_STRATEGY_NEIGHBORS();
@@ -4938,7 +4994,11 @@ bool CvDiplomacyAI::IsWantsOpenBordersWithPlayer(PlayerTypes ePlayer)
 
 	// If going for culture win always want open borders against civs we need influence on
 	AIGrandStrategyTypes eCultureStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CULTURE");
+#ifdef AUI_GS_PRIORITY_RATIO
+	if (eCultureStrategy != NO_AIGRANDSTRATEGY && m_pPlayer->GetGrandStrategyAI()->IsGrandStrategySignificant(eCultureStrategy) && m_pPlayer->GetCulture()->GetTourism() > 0 )
+#else
 	if (eCultureStrategy != NO_AIGRANDSTRATEGY && m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eCultureStrategy && m_pPlayer->GetCulture()->GetTourism() > 0 )
+#endif // AUI_GS_PRIORITY_RATIO
 	{
 		// The civ we need influence on the most should ALWAYS be included
 		if (m_pPlayer->GetCulture()->GetCivLowestInfluence(false /*bCheckOpenBorders*/) == ePlayer)
@@ -8402,6 +8462,10 @@ void CvDiplomacyAI::DoUpdateVictoryDisputeLevels()
 	DisputeLevelTypes eDisputeLevel;
 
 	int iVictoryDisputeWeight;
+#ifdef AUI_GS_PRIORITY_RATIO
+	// Still get disputes even if victory isn't perfect match
+	double dVictoryDisputePercent;
+#endif // AUI_GS_PRIORITY_RATIO
 
 	// Loop through all (known) Players
 	for(int iPlayerLoop = 0; iPlayerLoop < MAX_CIV_PLAYERS; iPlayerLoop++)
@@ -8420,6 +8484,28 @@ void CvDiplomacyAI::DoUpdateVictoryDisputeLevels()
 				// Does the other player's (estimated) Grand Strategy match our own?
 				if(GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(ePlayer) == eMyGrandStrategy)
 				{
+#ifdef AUI_GS_PRIORITY_RATIO
+					// Perfect match, get full dispute weight
+					dVictoryDisputePercent = 1;
+				}
+				else
+				{
+					// Imperfect match, adjust dispute weight by our priority percent of other player's Grand Strategy
+					dVictoryDisputePercent = GetPlayer()->GetGrandStrategyAI()->GetGrandStrategyPriorityRatio(GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategy(ePlayer));
+				}
+
+				switch (GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(ePlayer))
+				{
+				case GUESS_CONFIDENCE_POSITIVE:
+					iVictoryDisputeWeight += /*14*/ int((double)GC.getVICTORY_DISPUTE_GRAND_STRATEGY_MATCH_POSITIVE() * dVictoryDisputePercent + 0.5);
+					break;
+				case GUESS_CONFIDENCE_LIKELY:
+					iVictoryDisputeWeight += /*10*/ int((double)GC.getVICTORY_DISPUTE_GRAND_STRATEGY_MATCH_LIKELY() * dVictoryDisputePercent + 0.5);
+					break;
+				case GUESS_CONFIDENCE_UNSURE:
+					iVictoryDisputeWeight += /*6*/ int((double)GC.getVICTORY_DISPUTE_GRAND_STRATEGY_MATCH_UNSURE() * dVictoryDisputePercent + 0.5);
+					break;
+#else
 					switch(GetPlayer()->GetGrandStrategyAI()->GetGuessOtherPlayerActiveGrandStrategyConfidence(ePlayer))
 					{
 					case GUESS_CONFIDENCE_POSITIVE:
@@ -8432,6 +8518,7 @@ void CvDiplomacyAI::DoUpdateVictoryDisputeLevels()
 						iVictoryDisputeWeight += /*6*/ GC.getVICTORY_DISPUTE_GRAND_STRATEGY_MATCH_UNSURE();
 						break;
 					}
+#endif // AUI_GS_PRIORITY_RATIO
 				}
 
 				// Add weight for Player's competitiveness (0 - 10)
@@ -10024,7 +10111,7 @@ int CvDiplomacyAI::GetOtherPlayerWarmongerAmount(PlayerTypes ePlayer)
 // Change amount of warmongerishness felt toward this player
 void CvDiplomacyAI::ChangeOtherPlayerWarmongerAmount(PlayerTypes ePlayer, int iChangeAmount)
 {
-	int iNewValue = m_paiOtherPlayerWarmongerAmount[ePlayer] + iChangeAmount;
+	int iNewValue = m_paiOtherPlayerWarmongerAmount[ePlayer] + (iChangeAmount * GC.getEraInfo(GC.getGame().getCurrentEra())->getWarmongerPercent()) / 100;
 	iNewValue = max(0, iNewValue);
 	m_paiOtherPlayerWarmongerAmount[ePlayer] = iNewValue;
 }
@@ -14166,7 +14253,11 @@ void CvDiplomacyAI::DoAngryBefriendedEnemy(PlayerTypes ePlayer, DiploStatementTy
 				// Found a match!
 
 				int iWeight = GetMeanness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -14234,7 +14325,11 @@ void CvDiplomacyAI::DoAngryDenouncedFriend(PlayerTypes ePlayer, DiploStatementTy
 				// Found a match!
 
 				int iWeight = GetMeanness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -14302,7 +14397,11 @@ void CvDiplomacyAI::DoHappyDenouncedEnemy(PlayerTypes ePlayer, DiploStatementTyp
 				// Found a match!
 
 				int iWeight = GetChattiness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're chatty enough to say something
 				if(iWeight >= 7)
@@ -14370,7 +14469,11 @@ void CvDiplomacyAI::DoHappyBefriendedFriend(PlayerTypes ePlayer, DiploStatementT
 				// Found a match!
 
 				int iWeight = GetChattiness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're chatty enough to say something
 				if(iWeight >= 7)
@@ -14496,7 +14599,11 @@ void CvDiplomacyAI::DoFYIBefriendedHumanEnemy(PlayerTypes ePlayer, DiploStatemen
 					iWeight += 10;
 
 				iWeight += GetMeanness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -14581,7 +14688,11 @@ void CvDiplomacyAI::DoFYIDenouncedHumanFriend(PlayerTypes ePlayer, DiploStatemen
 					iWeight += 10;
 
 				iWeight += GetMeanness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -14673,7 +14784,11 @@ void CvDiplomacyAI::DoFYIDenouncedHumanEnemy(PlayerTypes ePlayer, DiploStatement
 					iWeight += 3;
 
 				iWeight += GetChattiness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -14761,7 +14876,11 @@ void CvDiplomacyAI::DoFYIBefriendedHumanFriend(PlayerTypes ePlayer, DiploStateme
 					iWeight += 2;
 
 				iWeight += GetChattiness();		// Usually ranges from 3 to 7
+#ifdef AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
+				iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG, "Random roll for AI statement: 0");
+#else
 				iWeight += GC.getGame().getJonRandNum(7, "Random roll for AI statement: 0");
+#endif // AUI_DIPLOMACY_DO_STATEMENT_USES_BINOM_RNG
 
 				// We're mean enough to say something
 				if(iWeight >= 7)
@@ -18408,7 +18527,19 @@ int CvDiplomacyAI::GetCoopWarScore(PlayerTypes ePlayer, PlayerTypes eTargetPlaye
 	}
 
 	// Rand
+#ifdef AUI_DIPLOMACY_GET_COOP_WAR_SCORE_USES_BINOM_RNG
+#ifdef AUI_DIPLOMACY_GET_COOP_WAR_SCORE_MAX_RANDOM_VALUE_IS_BOLDNESS
+	iWeight += GC.getGame().getJonRandNumBinom(GetBoldness(), "Diplomacy AI: Rand for whether AI wants to enter a coop war.");
+#else
+	iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_GET_COOP_WAR_SCORE_USES_BINOM_RNG, "Diplomacy AI: Rand for whether AI wants to enter a coop war.");
+#endif // AUI_DIPLOMACY_GET_COOP_WAR_SCORE_MAX_RANDOM_VALUE_IS_BOLDNESS
+#else
+#ifdef AUI_DIPLOMACY_GET_COOP_WAR_SCORE_MAX_RANDOM_VALUE_IS_BOLDNESS
+	iWeight += GC.getGame().getJonRandNum(GetBoldness(), "Diplomacy AI: Rand for whether AI wants to enter a coop war.");
+#else
 	iWeight += GC.getGame().getJonRandNum(5, "Diplomacy AI: Rand for whether AI wants to enter a coop war.");
+#endif // AUI_DIPLOMACY_GET_COOP_WAR_SCORE_MAX_RANDOM_VALUE_IS_BOLDNESS
+#endif // AUI_DIPLOMACY_GET_COOP_WAR_SCORE_USES_BINOM_RNG
 
 	// Weight must be high enough for us to return a true desire
 	if(iWeight >= 15)
@@ -18627,7 +18758,11 @@ void CvDiplomacyAI::DoDemandMade(PlayerTypes ePlayer)
 	// See how long it'll be before we might agree to another demand
 
 	int iNumTurns = /*20*/ GC.getDEMAND_TURN_LIMIT_MIN();
+#ifdef AUI_DIPLOMACY_DO_DEMAND_MADE_USES_BINOM_RNG
+	int iRand = GC.getGame().getJonRandNumBinom(/*10*/ GC.getDEMAND_TURN_LIMIT_RAND(), "Diplomacy AI: Number of turns before demand can be accepted.");
+#else
 	int iRand = GC.getGame().getJonRandNum(/*10*/ GC.getDEMAND_TURN_LIMIT_RAND(), "Diplomacy AI: Number of turns before demand can be accepted.");
+#endif // AUI_DIPLOMACY_DO_DEMAND_MADE_USES_BINOM_RNG
 	iNumTurns += iRand;
 
 	m_paiDemandTooSoonNumTurns[ePlayer] = iNumTurns;
@@ -18791,7 +18926,11 @@ bool CvDiplomacyAI::IsDontSettleAcceptable(PlayerTypes ePlayer) const
 
 	iThreshold += iMilitaryMod;
 
+#ifdef AUI_DIPLOMACY_IS_DONT_SETTLE_ACCEPTABLE_USES_BINOM_RNG
+	int iRand = GC.getGame().getJonRandNumBinom(/*100*/ GC.getDONT_SETTLE_RAND(), "Diplomacy AI: will AI agree to not settle near a player?");
+#else
 	int iRand = GC.getGame().getJonRandNum(/*100*/ GC.getDONT_SETTLE_RAND(), "Diplomacy AI: will AI agree to not settle near a player?");
+#endif // AUI_DIPLOMACY_IS_DONT_SETTLE_ACCEPTABLE_USES_BINOM_RNG
 
 	// Passes the test?
 	if(iRand < iThreshold)
@@ -18864,15 +19003,28 @@ void CvDiplomacyAI::SetPlayerNoSettleRequestAccepted(PlayerTypes ePlayer, bool b
 			int iCityLoop;
 			for(pLoopCity = GET_PLAYER(ePlayer).firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(ePlayer).nextCity(&iCityLoop))
 			{
+#ifdef AUI_HEXSPACE_DX_LOOPS
+				int iMaxDX;
+				for (iLoopY = -iRange; iLoopY <= iRange; iLoopY++)
+				{
+					iMaxDX = iRange - MAX(0, iLoopY);
+					for (iLoopX = -iRange - MIN(0, iLoopY); iLoopX <= iMaxDX; iLoopX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+					{
+#else
 				for(iLoopX = -(iRange); iLoopX <= iRange; iLoopX++)
 				{
 					for(iLoopY = -(iRange); iLoopY <= iRange; iLoopY++)
 					{
+#endif // AUI_HEXSPACE_DX_LOOPS
 						pNearbyPlot = plotXY(pLoopCity->getX(), pLoopCity->getY(), iLoopX, iLoopY);
 
 						if(pNearbyPlot != NULL)
 						{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+							if (hexDistance(iLoopX, iLoopY) <= iRange)
+#else
 							if(plotDistance(pNearbyPlot->getX(), pNearbyPlot->getY(), pLoopCity->getX(), pLoopCity->getY()) <= iRange)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 							{
 								pNearbyPlot->SetNoSettling(eID, true);
 							}
@@ -19086,7 +19238,11 @@ bool CvDiplomacyAI::IsDoFAcceptable(PlayerTypes ePlayer)
 		iWeight += 10;
 
 	// Rand
+#ifdef AUI_DIPLOMACY_IS_DOF_ACCEPTABLE_USES_BINOM_RNG
+	iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_IS_DOF_ACCEPTABLE_USES_BINOM_RNG, "Diplomacy AI: Rand for whether AI wants to work with player");
+#else
 	iWeight += GC.getGame().getJonRandNum(5, "Diplomacy AI: Rand for whether AI wants to work with player");
+#endif // AUI_DIPLOMACY_IS_DOF_ACCEPTABLE_USES_BINOM_RNG
 
 	if(iWeight >= /*12*/ GC.getDOF_THRESHOLD())
 		return true;
@@ -19552,7 +19708,11 @@ int CvDiplomacyAI::GetDenounceWeight(PlayerTypes ePlayer, bool bBias)
 	}
 
 	// Rand: 0-5
+#ifdef AUI_DIPLOMACY_GET_DENOUNCE_WEIGHT_USES_BINOM_RNG
+	iWeight += GC.getGame().getJonRandNumBinom(AUI_DIPLOMACY_GET_DENOUNCE_WEIGHT_USES_BINOM_RNG, "Diplomacy AI: Rand for whether AI wants to work with player");
+#else
 	iWeight += GC.getGame().getJonRandNum(5, "Diplomacy AI: Rand for whether AI wants to work with player");
+#endif // AUI_DIPLOMACY_GET_DENOUNCE_WEIGHT_USES_BINOM_RNG
 
 	// Used when friends are asking us to denounce someone
 	if(bBias)
@@ -22221,6 +22381,7 @@ bool CvDiplomacyAI::IsGoingForCultureVictory()
 	return false;
 }
 
+/// Does this player want to win by spaceship?
 bool CvDiplomacyAI::IsGoingForSpaceshipVictory()
 {
 	AIGrandStrategyTypes eGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_SPACESHIP");
@@ -26207,11 +26368,17 @@ FDataStream& operator>>(FDataStream& loadFrom, DeclarationLogData& writeTo)
 
 // AI HELPER ROUTINES
 
-int CvDiplomacyAIHelpers::GetWarmongerOffset(int iNumCitiesRemaining)
+int CvDiplomacyAIHelpers::GetWarmongerOffset(int iNumCitiesRemaining, bool bIsMinor)
 {
 	int iEstimatedCitiesOnMap = GC.getMap().getWorldInfo().GetEstimatedNumCities();
 	int iActualCitiesOnMap = GC.getGame().getNumCities();
 	int iWarmongerOffset = (1000 * iEstimatedCitiesOnMap) / (max(iActualCitiesOnMap, 1) * iNumCitiesRemaining);
+
+	// Minor power targeted, half penalty
+	if (bIsMinor)
+	{
+		iWarmongerOffset = (iWarmongerOffset * GC.getWARMONGER_ON_CITY_STATE_MULTIPLIER()) / 100;
+	}
 
 	return iWarmongerOffset;
 }
@@ -26222,7 +26389,8 @@ CvString CvDiplomacyAIHelpers::GetWarmongerPreviewString(PlayerTypes eCurrentOwn
 
 	CvPlayer &kPlayer = GET_PLAYER(eCurrentOwner);
 	int iNumCities = max(kPlayer.getNumCities(), 1);
-	int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities);
+	int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities, kPlayer.isMinorCiv());
+	iWarmongerOffset = iWarmongerOffset * GC.getEraInfo(GC.getGame().getCurrentEra())->getWarmongerPercent() / 100;
 
 	if (iWarmongerOffset < GC.getWARMONGER_THREAT_MINOR_ATTACKED_WEIGHT())
 	{
@@ -26246,7 +26414,8 @@ CvString CvDiplomacyAIHelpers::GetLiberationPreviewString(PlayerTypes eOriginalO
 
 	CvPlayer &kPlayer = GET_PLAYER(eOriginalOwner);
 	int iNumCities = kPlayer.getNumCities() + 1;
-	int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities);
+	int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities, kPlayer.isMinorCiv());
+	iWarmongerOffset = iWarmongerOffset * GC.getEraInfo(GC.getGame().getCurrentEra())->getWarmongerPercent() / 100;
 
 	if (iWarmongerOffset < GC.getWARMONGER_THREAT_MINOR_ATTACKED_WEIGHT())
 	{
@@ -26278,7 +26447,7 @@ void CvDiplomacyAIHelpers::ApplyWarmongerPenalties(PlayerTypes eConqueror, Playe
 			if (kAffectedTeam.isHasMet(kConqueringPlayer.getTeam()))
 			{
 				int iNumCities = max(GET_PLAYER(eConquered).getNumCities(), 1);
-				int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities);
+				int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities, GET_PLAYER(eConquered).isMinorCiv());
 
 				// Half penalty if I'm also at war with conquered civ
 				if (kAffectedTeam.isAtWar(GET_PLAYER(eConquered).getTeam()))

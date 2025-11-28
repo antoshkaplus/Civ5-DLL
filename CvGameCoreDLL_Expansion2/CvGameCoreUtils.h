@@ -94,6 +94,21 @@ inline int hexspaceXToX(int iHexspaceX, int iHexspaceY)
 inline int hexDistance(int iDX, int iDY)
 {
 	// I'm assuming iDX and iDY are in hex-space
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+	// Delnar: Using abs() because I trust the compiler to generate more efficient code than if I'd write an abs(int) function myself, especially if the CPU has an abs(int) operation
+	if((iDX ^ iDY) >= 0)  // the signs match
+	{
+		return abs(iDX) + abs(iDY);
+	}
+	else
+	{
+#ifdef AUI_FAST_COMP
+		return FASTMAX(abs(iDX), abs(iDY));
+#else
+		return MAX(abs(iDX), abs(iDY));
+#endif // AUI_FAST_COMP
+	}
+#else
 	if((iDX >= 0) == (iDY >= 0))  // the signs match
 	{
 		int iAbsDX = iDX >= 0 ? iDX : -iDX;
@@ -106,6 +121,7 @@ inline int hexDistance(int iDX, int iDY)
 		int iAbsDY = iDY >= 0 ? iDY : -iDY;
 		return iAbsDX >= iAbsDY ? iAbsDX : iAbsDY;
 	}
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 }
 
 //
@@ -141,15 +157,24 @@ inline int plotDistance(int iX1, int iY1, int iX2, int iY2)
 
 	iDX = abs(dxWrap(iHX2 - iHX1));
 
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+	if (((iHX2 - iHX1) ^ (iWrappedDY)) >= 0)  // the signs match
+#else
 	if((iHX2 - iHX1 >= 0) == (iWrappedDY >= 0))  // the signs match
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 	{
 		return iDX + iDY;
 	}
 	else
 	{
+#ifdef AUI_FAST_COMP
+		return (FASTMAX(iDX, iDY));
+#else
 		return (std::max(iDX, iDY));
+#endif // AUI_FAST_COMP
 	}
 }
+
 //
 //// 3 | 3 | 3 | 3 | 3 | 3 | 3
 //// -------------------------
@@ -211,6 +236,10 @@ inline CvPlot* PlotFromHex(CvMap& kMap, int iHexX, int iHexY)
 
 inline CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange)
 {
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+	// I'm assuming iDX and iDY are in hex-space
+	if (hexDistance(iDX, iDY) > iRange)
+#else
 	int hexRange;
 
 	// I'm assuming iDX and iDY are in hex-space
@@ -228,12 +257,44 @@ inline CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange
 	}
 
 	if(hexRange > iRange)
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
 	{
 		return NULL;
 	}
 
 	return plotXY(iX, iY, iDX, iDY);
 }
+
+#ifdef AUI_PLOT_XY_WITH_RANGE_CHECK_REFERENCE_DISTANCE
+inline CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange, int& iDistance)
+{
+	// I'm assuming iDX and iDY are in hex-space
+#ifdef AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+	iDistance = hexDistance(iDX, iDY);
+#else
+	if ((iDX >= 0) == (iDY >= 0))  // the signs match
+	{
+		int iAbsDX = iDX >= 0 ? iDX : -iDX;
+		int iAbsDY = iDY >= 0 ? iDY : -iDY;
+		iDistance = iAbsDX + iAbsDY;
+	}
+	else
+	{
+		int iAbsDX = iDX >= 0 ? iDX : -iDX;
+		int iAbsDY = iDY >= 0 ? iDY : -iDY;
+		iDistance = iAbsDX >= iAbsDY ? iAbsDX : iAbsDY;
+	}
+#endif // AUI_GAME_CORE_UTILS_OPTIMIZATIONS
+
+	if (iDistance > iRange)
+	{
+		return NULL;
+	}
+
+	return plotXY(iX, iY, iDX, iDY);
+}
+#endif // AUI_PLOT_XY_WITH_RANGE_CHECK_REFERENCE_DISTANCE
+
 //	----------------------------------------------------------------------------
 inline DirectionTypes directionXY(int iSourceX, int iSourceY, int iDestX, int iDestY)
 {

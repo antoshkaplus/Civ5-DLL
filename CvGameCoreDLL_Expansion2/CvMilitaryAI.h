@@ -272,6 +272,13 @@ public:
 		m_iNumberOfTimesOpsBuildSkippedOver = 0;
 	}
 
+#ifdef AUI_MILITARY_MAX_INTERCEPTS
+	int GetMaxPossibleInterceptions(CvPlot* pTargetPlot, bool bCountPercents = false) const;
+#endif // AUI_MILITARY_MAX_INTERCEPTS
+#ifdef AUI_MILITARY_AITYPE_FLIP
+	int DoUnitAITypeFlip(UnitAITypes eUnitAIType, bool bRevert = false, int iMaxCount = MAX_INT, DefenseState eThresholdLandDefenseState = NO_DEFENSE_STATE, DefenseState eThresholdNavalDefenseState = NO_DEFENSE_STATE, ThreatTypes eThresholdThreatState = NO_THREAT_VALUE, bool bIncludeArmies = false);
+#endif // AUI_MILITARY_AITYPE_FLIP
+
 	// Public logging functions
 	void LogDeclarationOfWar(PlayerTypes eOpponent);
 	void LogCivilizationDestroyed();
@@ -328,6 +335,9 @@ private:
 	int m_iTotalThreatWeight;
 	ArmyType m_eArmyTypeBeingBuilt;
 	int m_iNumberOfTimesOpsBuildSkippedOver;
+#ifdef AUI_MILITARY_DISBAND_OBSOLETE_TWEAKED
+	int m_iTurnsWithUpgradeRequest;
+#endif
 
 	// Data recomputed each turn (no need to serialize)
 	int m_iNumLandUnits;

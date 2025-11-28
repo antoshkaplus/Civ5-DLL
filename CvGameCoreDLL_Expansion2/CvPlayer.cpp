@@ -2500,11 +2500,28 @@ void CvPlayer::acquireCity(CvCity* pOldCity, bool bConquest, bool bGift)
 
 	if(bConquest)
 	{
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iDX;
+		CvPlot* pLoopPlot;
+		for (int iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iMaxRange - FASTMAX(0, iDY);
+			for (iDX = -iMaxRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iMaxRange - MAX(0, iDY);
+			for (iDX = -iMaxRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				// No need for range check because loops are set up properly
+				pLoopPlot = plotXY(iOldCityX, iOldCityY, iDX, iDY);
+#else
 		for(int iDX = -iMaxRange; iDX <= iMaxRange; iDX++)
 		{
 			for(int iDY = -iMaxRange; iDY <= iMaxRange; iDY++)
 			{
 				CvPlot* pLoopPlot = plotXYWithRangeCheck(iOldCityX, iOldCityY, iDX, iDY, iMaxRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 				if(pLoopPlot)
 				{
 					pLoopPlot->verifyUnitValidPlot();
@@ -3162,7 +3179,7 @@ void CvPlayer::DoLiberatePlayer(PlayerTypes ePlayer, int iOldCityID)
 			if(GET_TEAM(GET_PLAYER(eMajor).getTeam()).isHasMet(getTeam()))
 			{
 				int iNumCities = max(GET_PLAYER(ePlayer).getNumCities(), 1);
-				int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities);
+				int iWarmongerOffset = CvDiplomacyAIHelpers::GetWarmongerOffset(iNumCities, GET_PLAYER(ePlayer).isMinorCiv());
 				GET_PLAYER(eMajor).GetDiplomacyAI()->ChangeOtherPlayerWarmongerAmount(GetID(), -iWarmongerOffset);
 			}
 		}
@@ -3632,7 +3649,11 @@ int CvPlayer::GetNumUnitsWithUnitAI(UnitAITypes eUnitAIType, bool bIncludeBeingT
 		// Don't include Water Units if we don't want them
 		if(pLoopUnit->getDomainType() != DOMAIN_SEA || bIncludeWater)
 		{
+#ifdef AUI_PLAYER_FIX_GET_NUM_UNITS_WITH_UNITAI_NO_DEAD
+			if (!pLoopUnit->IsDead() && !pLoopUnit->isDelayedDeath() && pLoopUnit->AI_getUnitAIType() == eUnitAIType)
+#else
 			if(pLoopUnit->AI_getUnitAIType() == eUnitAIType)
+#endif // AUI_PLAYER_FIX_GET_NUM_UNITS_WITH_UNITAI_NO_DEAD
 			{
 				iNumUnits++;
 			}
@@ -4038,7 +4059,11 @@ ArtStyleTypes CvPlayer::getArtStyleType() const
 void CvPlayer::doTurn()
 {
 	// Time building of these maps
+#ifdef AUI_PERF_LOGGING_FORMATTING_TWEAKS
+	AI_PERF_FORMAT("AI-perf.csv", ("CvPlayer::doTurn(), Turn %03d, %s", GC.getGame().getGameTurn(), getCivilizationShortDescription()));
+#else
 	AI_PERF_FORMAT("AI-perf.csv", ("CvPlayer::doTurn(), Turn %d, %s", GC.getGame().getGameTurn(), getCivilizationShortDescription()));
+#endif // AUI_PERF_LOGGING_FORMATTING_TWEAKS
 
 	CvAssertMsg(isAlive(), "isAlive is expected to be true");
 
@@ -5609,15 +5634,28 @@ bool CvPlayer::canReceiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit) 
 		ImprovementTypes barbCampType = (ImprovementTypes) GC.getBARBARIAN_CAMP_IMPROVEMENT();
 
 		// Look at nearby Plots to make sure another camp isn't too close
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX;
+		for (iDY = -iBarbCampDistance; iDY <= iBarbCampDistance; iDY++)
+		{
+			iMaxDX = iBarbCampDistance - MAX(0, iDY);
+			for (iDX = -iBarbCampDistance - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+			{
+#else
 		for(iDX = -(iBarbCampDistance); iDX <= iBarbCampDistance; iDX++)
 		{
 			for(iDY = -(iBarbCampDistance); iDY <= iBarbCampDistance; iDY++)
 			{
+#endif // AUI_HEXSPACE_DX_LOOPS
 				pNearbyPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
 
 				if(pNearbyPlot != NULL)
 				{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+					if (hexDistance(iDX, iDY) <= iBarbCampDistance)
+#else
 					if(plotDistance(pNearbyPlot->getX(), pNearbyPlot->getY(), pPlot->getX(), pPlot->getY()) <= iBarbCampDistance)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 					{
 						if(pNearbyPlot->getImprovementType() == barbCampType)
 						{
@@ -5707,12 +5745,33 @@ bool CvPlayer::canReceiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit) 
 		int iNumTechInfos = GC.getNumTechInfos();
 		for(iI = 0; iI < iNumTechInfos; iI++)
 		{
-			CvTechEntry* pkTech = GC.getTechInfo((TechTypes) iI);
+			const TechTypes eTech = static_cast<TechTypes>(iI);
+			CvTechEntry* pkTech = GC.getTechInfo(eTech);
 			if(pkTech != NULL && pkTech->IsGoodyTech())
 			{
-				if(GetPlayerTechs()->CanResearch((TechTypes)iI))
+				if(GetPlayerTechs()->CanResearch(eTech))
 				{
-					bTechFound = true;
+					bool bUseTech = true;
+					ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+					if (pkScriptSystem) 
+					{
+						CvLuaArgsHandle args;
+						args->Push(GetID());
+						args->Push(eTech);
+
+						// Attempt to execute the game events.
+						// Will return false if there are no registered listeners.
+						bool bScriptResult = false;
+						if (LuaSupport::CallTestAll(pkScriptSystem, "GoodyHutCanResearch", args.get(), bScriptResult)) 
+						{
+							bUseTech = bResult;
+						}
+					}
+
+					if(bUseTech)
+					{
+						bTechFound = true;
+					}
 					break;
 				}
 			}
@@ -5870,6 +5929,9 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 	int iBestValue;
 	int iPass;
 	int iDX, iDY;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+	int iMaxDX;
+#endif // AUI_HEXSPACE_DX_LOOPS
 	int iI;
 
 	CvAssertMsg(canReceiveGoody(pPlot, eGoody, pUnit), "Instance is expected to be able to recieve goody");
@@ -5972,14 +6034,31 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 	{
 		// Look at nearby Plots to make sure another camp isn't too close
 		const int iBarbCampDistance = kGoodyInfo.getRevealNearbyBarbariansRange();
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		for (iDY = -iBarbCampDistance; iDY <= iBarbCampDistance; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iBarbCampDistance - FASTMAX(0, iDY);
+			for (iDX = -iBarbCampDistance - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iBarbCampDistance - MAX(0, iDY);
+			for (iDX = -iBarbCampDistance - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+#else
 		for(iDX = -(iBarbCampDistance); iDX <= iBarbCampDistance; iDX++)
 		{
 			for(iDY = -(iBarbCampDistance); iDY <= iBarbCampDistance; iDY++)
 			{
+#endif // AUI_HEXSPACE_DX_LOOPS
 				CvPlot* pNearbyBarbarianPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
 				if(pNearbyBarbarianPlot != NULL)
 				{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+					if (hexDistance(iDX, iDY) <= iBarbCampDistance)
+#else
 					if(plotDistance(pNearbyBarbarianPlot->getX(), pNearbyBarbarianPlot->getY(), pPlot->getX(), pPlot->getY()) <= iBarbCampDistance)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 					{
 						if(pNearbyBarbarianPlot->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
 						{
@@ -6008,11 +6087,26 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 
 			int iRandLimit;
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+			int iMaxDX;
+			for (iDY = -iOffset; iDY <= iOffset; iDY++)
+			{
+#ifdef AUI_FAST_COMP
+				iMaxDX = iOffset - FASTMAX(0, iDY);
+				for (iDX = -iOffset - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+				iMaxDX = iOffset - MAX(0, iDY);
+				for (iDX = -iOffset - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+				{
+					pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 			for(iDX = -(iOffset); iDX <= iOffset; iDX++)
 			{
 				for(iDY = -(iOffset); iDY <= iOffset; iDY++)
 				{
 					pLoopPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iDX, iDY, iOffset);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 					if(pLoopPlot != NULL)
 					{
@@ -6026,7 +6120,11 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 
 							iValue = (1 + GC.getGame().getJonRandNum(iRandLimit, "Goody Map"));
 
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+							iValue *= hexDistance(iDX, iDY);
+#else
 							iValue *= plotDistance(pPlot->getX(), pPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY());
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 
 							if(iValue > iBestValue)
 							{
@@ -6044,15 +6142,31 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 			pBestPlot = pPlot;
 		}
 
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		for (iDY = -iRange; iDY <= iRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iDY);
+			for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iDY);
+			for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+#else
 		for(iDX = -(iRange); iDX <= iRange; iDX++)
 		{
 			for(iDY = -(iRange); iDY <= iRange; iDY++)
+#endif // AUI_HEXSPACE_DX_LOOPS
 			{
 				pLoopPlot = plotXY(pBestPlot->getX(), pBestPlot->getY(), iDX, iDY);
 
 				if(pLoopPlot != NULL)
 				{
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+					if (hexDistance(iDX, iDY) <= iRange)
+#else
 					if(plotDistance(pBestPlot->getX(), pBestPlot->getY(), pLoopPlot->getX(), pLoopPlot->getY()) <= iRange)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 					{
 						if(GC.getGame().getJonRandNum(100, "Goody Map") < kGoodyInfo.getMapProb())
 						{
@@ -6199,11 +6313,25 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 			CvUnit* pNewUnit = initUnit(eUpgradeUnit, pPlot->getX(), pPlot->getY(), newAIDefault, NO_DIRECTION, false, false, 0, pUnit->GetNumGoodyHutsPopped());
 			pUnit->finishMoves();
 			pUnit->SetBeenPromotedFromGoody(true);
+
 			CvAssert(pNewUnit);
 			if (pNewUnit != NULL)
 			{
 				pNewUnit->convert(pUnit, true);
 				pNewUnit->setupGraphical();
+
+				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+				if (pkScriptSystem)
+				{
+					CvLuaArgsHandle args;
+					args->Push(GetID());
+					args->Push(pUnit->GetID());
+					args->Push(pNewUnit->GetID());
+					args->Push(true); // bGoodyHut
+
+					bool bScriptResult;
+					LuaSupport::CallHook(pkScriptSystem, "UnitUpgraded", args.get(), bScriptResult);
+				}
 			}
 			else
 				pUnit->kill(false);
@@ -6221,23 +6349,56 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 
 		for(iI = 0; iI < GC.getNumTechInfos(); iI++)
 		{
-			CvTechEntry* pkTech = GC.getTechInfo((TechTypes) iI);
+			const TechTypes eTech = static_cast<TechTypes>(iI);
+			CvTechEntry* pkTech = GC.getTechInfo(eTech);
 			if(pkTech != NULL && pkTech->IsGoodyTech())
 			{
-				if(GetPlayerTechs()->CanResearch((TechTypes)iI))
+				if(GetPlayerTechs()->CanResearch(eTech))
 				{
-					iValue = (1 + GC.getGame().getJonRandNum(10000, "Goody Tech"));
+					bool bUseTech = true;
 
-					if(iValue > iBestValue)
+					ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+					if (pkScriptSystem)
 					{
-						iBestValue = iValue;
-						eBestTech = ((TechTypes)iI);
+						CvLuaArgsHandle args;
+						args->Push(GetID());
+						args->Push(eTech);
+
+						// Attempt to execute the game events.
+						// Will return false if there are no registered listeners.
+						bool bScriptResult = false;
+						if (LuaSupport::CallTestAll(pkScriptSystem, "GoodyHutCanResearch", args.get(), bScriptResult))
+						{
+							bUseTech = bScriptResult;
+						}
+					}
+
+					if(bUseTech)
+					{
+						iValue = (1 + GC.getGame().getJonRandNum(10000, "Goody Tech"));
+
+						if(iValue > iBestValue)
+						{
+							iBestValue = iValue;
+							eBestTech = eTech;
+						}
 					}
 				}
 			}
 		}
 
 		CvAssertMsg(eBestTech != NO_TECH, "BestTech is not assigned a valid value");
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem) 
+		{
+			CvLuaArgsHandle args;
+			args->Push(GetID());
+			args->Push(eBestTech);
+
+			bool bScriptResult;
+			LuaSupport::CallHook(pkScriptSystem, "GoodyHutTechResearched", args.get(), bScriptResult);
+		}
 
 		GET_TEAM(getTeam()).setHasTech(eBestTech, true, GetID(), true, true);
 		GET_TEAM(getTeam()).GetTeamTechs()->SetNoTradeTech(eBestTech, true);
@@ -6257,11 +6418,26 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 				pBestPlot = NULL;
 				iBestValue = INT_MAX;
 				const int iPopRange = 2;
+#ifdef AUI_HEXSPACE_DX_LOOPS
+				int iMaxDX;
+				for (iDY = -iPopRange; iDY <= iPopRange; iDY++)
+				{
+#ifdef AUI_FAST_COMP
+					iMaxDX = iPopRange - FASTMAX(0, iDY);
+					for (iDX = -iPopRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+					iMaxDX = iPopRange - MAX(0, iDY);
+					for (iDX = -iPopRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+					{
+						pLoopPlot = plotXY(pPlot->getX(), pPlot->getY(), iDX, iDY);
+#else
 				for(iDX = -(iPopRange); iDX <= iPopRange; iDX++)
 				{
 					for(iDY = -(iPopRange); iDY <= iPopRange; iDY++)
 					{
 						pLoopPlot	= plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iDX, iDY, iPopRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 						if(pLoopPlot != NULL)
 						{
 							if(pLoopPlot->isValidDomainForLocation(*pNewUnit))
@@ -6278,7 +6454,11 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 												{
 													iValue = 1 + GC.getGame().getJonRandNum(6, "spawn goody unit that would over-stack"); // okay, I'll admit it, not a great heuristic
 
+#ifdef AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
+													if(hexDistance(iDX, iDY) > 1)
+#else
 													if(plotDistance(pPlot->getX(),pPlot->getY(),pLoopPlot->getX(),pLoopPlot->getY()) > 1)
+#endif // AUI_FIX_HEX_DISTANCE_INSTEAD_OF_PLOT_DISTANCE
 													{
 														iValue += 12;
 													}
@@ -6451,9 +6631,14 @@ void CvPlayer::doGoody(CvPlot* pPlot, CvUnit* pUnit)
 			// Any valid Goodies?
 			if(avValidGoodies.size() > 0)
 			{
+#ifdef AUI_PLAYER_FIX_GOODY_HUT_PICKER
+				if (pUnit && GC.getGame().getActivePlayer() == GetID() && pUnit->isHasPromotion((PromotionTypes)GC.getPROMOTION_GOODY_HUT_PICKER()))
+				{
+#else
 				if (pUnit && pUnit->isHasPromotion((PromotionTypes)GC.getPROMOTION_GOODY_HUT_PICKER()))
 				{
 					if(GC.getGame().getActivePlayer() == GetID())
+#endif // AUI_PLAYER_FIX_GOODY_HUT_PICKER
 					{
 						CvPopupInfo kPopupInfo(BUTTONPOPUP_CHOOSE_GOODY_HUT_REWARD, GetID(), pUnit->GetID());
 						GC.GetEngineUserInterface()->AddPopup(kPopupInfo);
@@ -12780,7 +12965,7 @@ void CvPlayer::DoUnitKilledCombat(PlayerTypes eKilledPlayer, UnitTypes eUnitType
 
 //	--------------------------------------------------------------------------------
 /// Do effects when a GP is consumed
-void CvPlayer::DoGreatPersonExpended(UnitTypes /*eGreatPersonUnit*/)
+void CvPlayer::DoGreatPersonExpended(UnitTypes eGreatPersonUnit)
 {
 	// Gold gained
 	int iExpendGold = GetGreatPersonExpendGold();
@@ -12829,6 +13014,17 @@ void CvPlayer::DoGreatPersonExpended(UnitTypes /*eGreatPersonUnit*/)
 				ChangeFaith(iFaith);
 			}
 		}
+	}
+
+	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+	if (pkScriptSystem)
+	{
+		CvLuaArgsHandle args;
+		args->Push(GetID());
+		args->Push(eGreatPersonUnit);
+
+		bool bResult;
+		LuaSupport::CallHook(pkScriptSystem, "GreatPersonExpended", args.get(), bResult);
 	}
 }
 
@@ -16037,7 +16233,15 @@ void CvPlayer::checkRunAutoMovesForEveryone()
 	for(i = 0; i < MAX_PLAYERS; ++i)
 	{
 		CvPlayer& p = CvPlayerAI::getPlayer((PlayerTypes)i);
-		if(p.isHuman() && !p.isObserver() && !p.isEndTurn())
+		if(p.isHuman() && !p.isObserver() 
+			// Check to see if this human player hasn't gotten to the end turn phase of their turn.  
+			// This gets tricky because hot joiners can hop into an ai civ that already finished their turn.
+			// When this occurs, the hot joiner will not be turn active, will have already run their automoves,
+			// and not have end turn set. (AIs do not set end turn) *sigh*
+			// To handle that case, we assume that human players who are not endturn and turn inactive after TurnAllComplete
+			// are ready for the human automoves phase.
+			&& (!p.isEndTurn()
+			&& (!gDLL->HasReceivedTurnAllCompleteFromAllPlayers() || p.isTurnActive()))) 
 		{
 			runAutoMovesForEveryone = false;
 			break;
@@ -16246,11 +16450,26 @@ void CvPlayer::DoUpdateCramped()
 	int iLoop;
 	for(pLoopCity = firstCity(&iLoop); pLoopCity != NULL; pLoopCity = nextCity(&iLoop))
 	{
+#ifdef AUI_HEXSPACE_DX_LOOPS
+		int iMaxDX, iDX;
+		for (int iDY = -iRange; iDY <= iRange; iDY++)
+		{
+#ifdef AUI_FAST_COMP
+			iMaxDX = iRange - FASTMAX(0, iDY);
+			for (iDX = -iRange - FASTMIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#else
+			iMaxDX = iRange - MAX(0, iDY);
+			for (iDX = -iRange - MIN(0, iDY); iDX <= iMaxDX; iDX++) // MIN() and MAX() stuff is to reduce loops (hexspace!)
+#endif // AUI_FAST_COMP
+			{
+				pPlot = plotXY(pLoopCity->getX(), pLoopCity->getY(), iDX, iDY);
+#else
 		for(int iX = -iRange; iX <= iRange; iX++)
 		{
 			for(int iY = -iRange; iY <= iRange; iY++)
 			{
 				pPlot = plotXYWithRangeCheck(pLoopCity->getX(), pLoopCity->getY(), iX, iY, iRange);
+#endif // AUI_HEXSPACE_DX_LOOPS
 
 				if(pPlot != NULL)
 				{
@@ -23551,9 +23770,15 @@ int CvPlayer::GetBestSettleAreas(int iMinScore, int& iFirstArea, int& iSecondAre
 
 			if(iScore >= iMinScore)
 			{
+#ifdef AUI_PLAYER_FIX_BEST_SETTLE_AREAS_NAVAL_EXPAND_HINT
+				if ((GC.getMap().GetAIMapHint() & 4) && (EconomicAIHelpers::IsAreaSafeForQuickColony(pLoopArea->GetID(), this)))
+				{
+					iScore *= AUI_PLAYER_FIX_BEST_SETTLE_AREAS_NAVAL_EXPAND_HINT;
+#else
 				if(!(GC.getMap().GetAIMapHint() & 4) && !(EconomicAIHelpers::IsAreaSafeForQuickColony(pLoopArea->GetID(), this)))
 				{
 					iScore /= 3;
+#endif // AUI_PLAYER_FIX_BEST_SETTLE_AREAS_NAVAL_EXPAND_HINT
 				}
 
 				if(iScore > iBestScore)
@@ -23601,9 +23826,40 @@ CvPlot* CvPlayer::GetBestSettlePlot(CvUnit* pUnit, bool bEscorted, int iArea) co
 
 	int iSettlerX = pUnit->getX();
 	int iSettlerY = pUnit->getY();
+#ifndef AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
 	int iUnitArea = pUnit->getArea();
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
 	PlayerTypes eOwner = pUnit->getOwner();
 	TeamTypes eTeam = pUnit->getTeam();
+
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+	int iLoop, iBestDistance, iCurDistance;
+	const CvCity* pClosestCity = NULL;
+	const CvCity* pLoopCity;
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_CONSIDER_ENEMY_CAPITALS
+	const CvCity* pEnemyCapital = NULL;
+	const CvCity* pOurCapital = getCapitalCity();
+	int iCapitalArea = -1;
+	if (pOurCapital)
+		iCapitalArea = pOurCapital->getArea();
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_CONSIDER_ENEMY_CAPITALS
+
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE
+	int iFlags = 0;
+	if (!AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE && bEscorted)
+		iFlags = MOVE_UNITS_IGNORE_DANGER;
+
+	CvAStarNode* pNode = NULL;
+	if (AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE)
+		GC.getIgnoreUnitsPathFinder().SetData(pUnit);
+	else
+		GC.GetTacticalAnalysisMapFinder().SetData(pUnit);
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE
+
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_CHECK_ADJACENT_FOR_CITY_TARGET
+	CvPlot* pAdjacentPlot;
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_CHECK_ADJACENT_FOR_CITY_TARGET
 
 	int iBestFoundValue = 0;
 	CvPlot* pBestFoundPlot = NULL;
@@ -23627,15 +23883,27 @@ CvPlot* CvPlayer::GetBestSettlePlot(CvUnit* pUnit, bool bEscorted, int iArea) co
 	// Stay close to home if don't have an escort (unless we were going offshore which doesn't use escorts anymore)
 	else if(!bEscorted)
 	{
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_NO_ESCORT_BOLDNESS
+		iEvalDistance *= MIN(int(5.5 + sqrt(MAX(GetDiplomacyAI()->GetBoldness() + (double)GetCurrentEra(), 0.0))), 12);
+		iEvalDistance /= 12;
+#else
 		iEvalDistance *= 2;
 		iEvalDistance /= 3;
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_NO_ESCORT_BOLDNESS
 	}
 
 	CvMap& kMap = GC.getMap();
 	int iNumPlots = kMap.numPlots();
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_DEBUG_HELP
+	CvPlot* pPlot = NULL;
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_DEBUG_HELP
 	for(int iPlotLoop = 0; iPlotLoop < iNumPlots; iPlotLoop++)
 	{
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_DEBUG_HELP
+		pPlot = kMap.plotByIndexUnchecked(iPlotLoop);
+#else
 		CvPlot* pPlot = kMap.plotByIndexUnchecked(iPlotLoop);
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_DEBUG_HELP
 
 		if(!pPlot)
 		{
@@ -23671,17 +23939,132 @@ CvPlot* CvPlayer::GetBestSettlePlot(CvUnit* pUnit, bool bEscorted, int iArea) co
 		{
 			continue;
 		}
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_CHECK_ADJACENT_FOR_CITY_TARGET
+		bool bAdjacentTargettedForCity = false;
+		for (int jJ = 0; jJ < NUM_DIRECTION_TYPES; jJ++)
+		{
+			pAdjacentPlot = plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)jJ);
+			if (pAdjacentPlot && IsPlotTargetedForCity(pAdjacentPlot))
+			{
+				bAdjacentTargettedForCity = true;
+				break;
+			}
+		}
+		if (bAdjacentTargettedForCity)
+			continue;
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_CHECK_ADJACENT_FOR_CITY_TARGET
 
 		// Do we have to check if this is a safe place to go?
 		if(bEscorted || (!pPlot->isVisibleEnemyUnit(eOwner)))
 		{
 			int iValue = pPlot->getFoundValue(eOwner);
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_MINIMUM_FERTILITY
+			if (iValue >= GetEconomicAI()->GetMinimumSettleFertility())
+#else
 			if(iValue > 5000)
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_MINIMUM_FERTILITY
 			{
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
+				int iTurnsToDestination = TurnsToReachTarget(pUnit, pPlot, bEscorted, bEscorted);
+				if (iTurnsToDestination == MAX_INT)
+				{
+					continue;
+				}
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE
+				int iSettlerDistance = MAX_INT;
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+				iLoop = 0;
+				iBestDistance = MAX_INT;
+				for (pLoopCity = firstCity(&iLoop); pLoopCity != NULL; pLoopCity = nextCity(&iLoop))
+				{
+					pNode = NULL;
+					iCurDistance = MAX_INT;
+
+					if (AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE &&
+						GC.getIgnoreUnitsPathFinder().GeneratePath(pLoopCity->getX(), pLoopCity->getY(), pPlot->getX(), pPlot->getY(), iFlags, true))
+					{
+						pNode = GC.getIgnoreUnitsPathFinder().GetLastNode();
+					}
+					else if (!AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE &&
+						GC.GetTacticalAnalysisMapFinder().GeneratePath(pLoopCity->getX(), pLoopCity->getY(), pPlot->getX(), pPlot->getY(), iFlags, false))
+					{
+						pNode = GC.GetTacticalAnalysisMapFinder().GetLastNode();
+					}
+					if (pNode)
+					{
+						iCurDistance = pNode->m_iData2;
+					}
+					if (iCurDistance < iBestDistance)
+					{
+						iBestDistance = iCurDistance;
+						pClosestCity = pLoopCity;
+					}
+				}
+				if (iBestDistance < MAX_INT)
+					iSettlerDistance = iBestDistance;
+				else if (AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE &&
+#else
+				if (AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE &&
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+					GC.getIgnoreUnitsPathFinder().GeneratePath(iSettlerX, iSettlerY, pPlot->getX(), pPlot->getY(), iFlags, true))
+				{
+					pNode = GC.getIgnoreUnitsPathFinder().GetLastNode();
+				}
+				else if (!AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE && 
+					GC.GetTacticalAnalysisMapFinder().GeneratePath(pLoopCity->getX(), pLoopCity->getY(), pPlot->getX(), pPlot->getY(), iFlags, false))
+				{
+					pNode = GC.GetTacticalAnalysisMapFinder().GetLastNode();
+				}
+				if (iSettlerDistance == MAX_INT && pNode)
+				{
+					iSettlerDistance = pNode->m_iData2;
+				}
+				if (iSettlerDistance < MAX_INT)
+					iSettlerDistance *= pUnit->maxMoves() / GC.getMOVE_DENOMINATOR();
+#else
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+				iLoop = 0;
+				iBestDistance = MAX_INT;
+				for (pLoopCity = firstCity(&iLoop); pLoopCity != NULL; pLoopCity = nextCity(&iLoop))
+				{
+					iCurDistance = plotDistance(iSettlerX, iSettlerY, pLoopCity->getX(), pLoopCity->getY());
+					if (iCurDistance < iBestDistance)
+					{
+						iBestDistance = iCurDistance;
+						pClosestCity = pLoopCity;
+					}
+				}
 				int iSettlerDistance = ::plotDistance(pPlot->getX(), pPlot->getY(), iSettlerX, iSettlerY);
+				if (pClosestCity)
+				{
+					iSettlerDistance = ::plotDistance(pPlot->getX(), pPlot->getY(), pClosestCity->getX(), pClosestCity->getY());
+				}
+#else
+				int iSettlerDistance = ::plotDistance(pPlot->getX(), pPlot->getY(), iSettlerX, iSettlerY);
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_EVALDISTANCE_FOR_CLOSEST_CITY
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_USE_PATHFINDER_FOR_EVALDISTANCE
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_CONSIDER_ENEMY_CAPITALS
+				for (int iI = 0; iI < MAX_MAJOR_CIVS; iI++)
+				{
+					pEnemyCapital = GET_PLAYER((PlayerTypes)iI).getCapitalCity();
+					if (pEnemyCapital && (pEnemyCapital->getArea() == iCapitalArea || iCapitalArea == -1))
+					{
+						if (iSettlerDistance > 2 * plotDistance(pEnemyCapital->getX(), pEnemyCapital->getY(), pPlot->getX(), pPlot->getY()))
+						{
+							iSettlerDistance = MAX_INT;
+							break;
+						}
+					}
+				}
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_CONSIDER_ENEMY_CAPITALS
 				int iDistanceDropoff = min(99,(iDistanceDropoffMod * iSettlerDistance) / iEvalDistance);
 				iDistanceDropoff = max(0,iDistanceDropoff);
 				iValue = iValue * (100 - iDistanceDropoff) / 100;
+#ifdef AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
+				if (iTurnsToDestination > iEvalDistance)
+					iValue = int(iValue / (1.0 + log(1.0 + iTurnsToDestination - iEvalDistance)) + 0.5);
+#else
 				if(pPlot->getArea() != iUnitArea)
 				{
 					if(GC.getMap().GetAIMapHint() & 5)  // this is primarily a naval map (or an offshore map like terra)
@@ -23695,6 +24078,7 @@ CvPlot* CvPlayer::GetBestSettlePlot(CvUnit* pUnit, bool bEscorted, int iArea) co
 						iValue /= 3;
 					}
 				}
+#endif // AUI_PLAYER_GET_BEST_SETTLE_PLOT_PATHFINDER_CALL
 				if(iValue > iBestFoundValue)
 				{
 					iBestFoundValue = iValue;
@@ -24410,7 +24794,11 @@ void CvPlayer::disconnected()
 
 			// Load leaderhead for this new AI player
 			gDLL->NotifySpecificAILeaderInGame(GetID());
-			checkRunAutoMovesForEveryone();
+			
+			if(!GC.getGame().isOption(GAMEOPTION_DYNAMIC_TURNS) && GC.getGame().isOption(GAMEOPTION_SIMULTANEOUS_TURNS))
+			{//When in fully simultaneous turn mode, having a player disconnect might trigger the automove phase for all human players.
+				checkRunAutoMovesForEveryone();
+			}
 		}
 	}
 }
@@ -24426,15 +24814,6 @@ void CvPlayer::reconnected()
 
 	CvGame& kGame = GC.getGame();
 	bool isMultiplayer = kGame.isGameMultiPlayer();
-
-	if(isMultiplayer)
-	{//player is hot joining, make sure their TurnActive status is correct.
-		if(isSimultaneousTurns() && isAlive())
-		{
-			setTurnActive(true); //force their turn status to active.  AI might have assumed control and already completed their turn
-		}
-	}
-
 	if(isMultiplayer && !isLocalPlayer())
 	{
 		FAutoArchive& archive = getSyncArchive();
